@@ -132,12 +132,12 @@ SCRIPTS.noise = {
           alpha = lerp(1, 0.22, k); size = lerp(f.size, 7, k); y -= 18 * k;
         }
         if (x < -100 || x > VW + 100) continue;
-        u.globalAlpha = alpha; ui.text(f.text, x, y, { size, align: "center", color, italic: z.state === "fixed" }); u.globalAlpha = 1;
+        u.globalAlpha = alpha; ui.text(f.text, x, y, { size, align: "center", color, italic: z.state === "fixed", outline: "#0B1030" }); u.globalAlpha = 1;
       }
     }
     // "Oye, ¿todo bi—" floats unfinished, always
     const ox = 480 - cam * 0.6 + Math.sin(t * 0.4) * 20;
-    u.globalAlpha = 0.8; ui.text(ES.noise.open, ox, 22 + Math.sin(t * 0.7) * 4, { size: 9, align: "center", color: COL.ink }); u.globalAlpha = 1;
+    u.globalAlpha = 0.8; ui.text(ES.noise.open, ox, 22 + Math.sin(t * 0.7) * 4, { size: 9, align: "center", color: COL.ink, outline: "#0B1030" }); u.globalAlpha = 1;
     // Silencio / Armonía prompt over the nearest zone, and the two tips at the bottom
     const z = Scene.local.zone;
     if (z && !UI.blocking()) ui.drawKeyPrompt(z.x - cam, 118, z.state === "loud" ? ES.ui.silencio : ES.ui.armonia);

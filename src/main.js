@@ -14,6 +14,7 @@ const G = {
   sceneId: null,
 };
 window.G = G;
+Object.defineProperty(G, "log", { get: () => UI.log });
 
 // ---------- menus ----------
 // Up/down keys and mouse hover move the selection.

@@ -20,6 +20,8 @@ const UI = {
   hud: false,
   dlg: null, choice: null, gapB: null, cardB: null, bubbles: [], caps: [], hint: null,
   audit: null,          // when an array, text() records boxes instead of drawing (contrast test)
+  log: [],              // what was shown, in order ({ kind, scene, text }); read by the tests through window.G
+  note(kind, text) { this.log.push({ kind, scene: Scene.id, text }); if (this.log.length > 400) this.log.shift(); },
 
   init() {
     this.stage = document.getElementById("stage");
@@ -64,6 +66,7 @@ const UI = {
   say(who, text, o = {}) { return this.openDialogue(who, text, "say", o); },
   think(text, o = {}) { return this.openDialogue("lucia", text, "think", o); },
   openDialogue(who, text, kind, o) {
+    this.note(kind, text);
     return new Promise((res) => { this.dlg = { who, text, kind, chars: 0, done: false, t: 0, auto: o.auto || 0, held: 0, res }; });
   },
   // Accepts a key of ES.names ("valeria") or a display name ("Valeria", from ES.room.phoneChat)
@@ -71,11 +74,13 @@ const UI = {
   caption(text) { this.caps = this.caps.filter((c) => c.text !== text); this.caps.push({ text, t: 0 }); if (this.caps.length > 2) this.caps.shift(); },
   // opts: array of labels; anchor: optional {x, y} world point the options appear above (decision points)
   choose(opts, anchor = null) {
+    this.note("choose", opts.join(" | "));
     return new Promise((res) => { this.choice = { opts, i: 0, res, anchor }; });
   },
   // The gap: the inner line appears slowly in a blue-tinted bubble, then the outer line in a normal bubble.
   // anchor = {x, y}: world point above Lucía's head.
   gap(inner, outer, anchor, o = {}) {
+    this.note("gap", inner);
     return new Promise((res) => {
       this.gapB = { inner, outer, anchor, phase: "inner", chars: 0, outChars: 0, t: 0, auto: o.auto || 0, res };
     });
@@ -178,12 +183,15 @@ const UI = {
     const u = this.u;
     if (this.audit) {
       const w = this.measure(t, o.size || 8, o), al = o.align || "left";
-      this.audit.push({ t, x: al === "center" ? x - w / 2 : al === "right" ? x - w : x, y, w, h: (o.size || 8) * 1.15, color: o.color || COL.ink, alpha: (o.alpha ?? 1) * u.globalAlpha });
+      this.audit.push({ t, x: al === "center" ? x - w / 2 : al === "right" ? x - w : x, y, w, h: (o.size || 8) * 1.15, color: o.color || COL.ink, alpha: (o.alpha ?? 1) * u.globalAlpha, bg: o.outline || null });
       return;
     }
     const ga = u.globalAlpha;
     u.font = this.font(o.size || 8, o); u.fillStyle = o.color || COL.ink; u.textAlign = o.align || "left";
-    u.globalAlpha = ga * (o.alpha ?? 1); u.fillText(t, x, y); u.globalAlpha = ga;
+    u.globalAlpha = ga * (o.alpha ?? 1);
+    // o.outline: a dark halo so text floating over busy art keeps its contrast (The Noise)
+    if (o.outline) { u.strokeStyle = o.outline; u.lineWidth = o.outlineW || 2.2; u.lineJoin = "round"; u.strokeText(t, x, y); }
+    u.fillText(t, x, y); u.globalAlpha = ga;
   },
   measure(t, size, o = {}) { this.u.font = this.font(size, o); return this.u.measureText(t).width; },
   wrap(t, maxW, size, o = {}) {

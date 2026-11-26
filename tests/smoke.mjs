@@ -62,6 +62,7 @@ async function auditContrast(page, times = [null]) {
       for (const b of boxes) {
         if (!/^#[0-9a-f]{6}$/i.test(b.color) || b.alpha < 1) continue;
         const L = lum(...hex(b.color)), S = UI.S;
+        if (b.bg) { const B = lum(...hex(b.bg)); const r = (Math.max(L, B) + 0.05) / (Math.min(L, B) + 0.05); worst[b.t] = Math.min(worst[b.t] ?? Infinity, r); continue; }   // outlined text: glyph vs its halo
         const d = x.getImageData(Math.floor(b.x * S), Math.floor(b.y * S), Math.max(1, Math.ceil(b.w * S)), Math.max(1, Math.ceil(b.h * S))).data;
         let min = Infinity;
         for (let i = 0; i < d.length; i += 4) { const l = lum(d[i], d[i + 1], d[i + 2]); const r = (Math.max(L, l) + 0.05) / (Math.min(L, l) + 0.05); if (r < min) min = r; }
@@ -354,6 +355,179 @@ for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret", "sum"]) {
   await page.screenshot({ path: path.join(OUT, `30_scene_${sc}.png`) });
   const st = await page.evaluate(() => ({ mode: G.mode, id: Scene.id }));
   check((sc === "sum" ? st.mode === "summary" : st.id === sc) && errors.length === 0, `?scene=${sc} loads with no console errors (${errors.join(" | ") || "ok"})`);
+  await ctx.close();
+}
+
+// hold a key until a condition holds (or timeout)
+async function holdUntil(page, k, cond, label, timeout = 20000) {
+  await page.keyboard.down(k);
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < timeout) { if (await page.evaluate(cond)) return true; await wait(page, 50); }
+  } finally { await page.keyboard.up(k); }
+  check(false, `timed out: ${label}`); return false;
+}
+const shown = (page, scene, kind) => page.evaluate(([scene, kind]) => G.log.filter((l) => l.scene === scene && l.kind === kind).map((l) => l.text), [scene, kind]);
+
+// ---------- step 4: hallway acceptance ----------
+async function hallRun(choice) {
+  const { page, ctx, errors } = await open("?scene=hall&fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await advance(page, freeNow, "hall intro");
+  await holdUntil(page, "d", () => !!UI.choice, "group blocks the way");
+  const before = await ev(() => State.bars.sensorial);
+  await key(page, choice === "wait" ? "1" : "2");
+  await advance(page, freeNow, "block resolution");
+  const r = { d: (await ev(() => State.bars.sensorial)) - before, says: await shown(page, "hall", "say"), errors, page, ctx, ev };
+  return r;
+}
+{
+  const W = await hallRun("wait");
+  const P = await hallRun("pass");
+  const wl = await W.ev(() => ES.hall.waitLine), pl = await W.ev(() => ES.hall.passLine);
+  check(W.d === 4 && P.d === 8, `waiting vs passing differ in sensorial (+${W.d} vs +${P.d})`);
+  check(W.says.includes(wl) && !W.says.includes(pl) && P.says.includes(pl) && !P.says.includes(wl), "waiting and passing play different lines");
+  await P.ctx.close();
+  const { page, ev, errors } = W;
+  // the light strip cannot be avoided: walking right always stops at the trigger with a choice
+  await holdUntil(page, "d", () => !!UI.choice || (Scene.local.light && !!UI.dlg), "light strip");
+  const lx = await ev(() => Scene.lucia.x), strip = await ev(() => SCENES.hall.strip);
+  check(lx < strip.from, `the light strip stops her before it (x ${Math.round(lx)} < ${strip.from})`);
+  await advance(page, (s) => s.choice, "light choice");
+  await page.screenshot({ path: path.join(OUT, "40_hall_light_choice.png") });
+  const s0 = await ev(() => State.bars.sensorial);
+  await key(page, "2");
+  await advance(page, freeNow, "cross slowly");
+  check(await ev(() => State.bars.sensorial) - s0 === 11 && await ev(() => Scene.lucia.x) > strip.to, "crossing slowly: +11 sensorial and she ends past the strip");
+  // the music board shows no text
+  await teleport(page, 456); await wait(page, 120);
+  const logLen = await ev(() => G.log.length), sb = await ev(() => State.bars.sensorial), eb = await ev(() => State.empathy);
+  await key(page, "e");
+  await wait(page, 600);
+  await page.screenshot({ path: path.join(OUT, "41_hall_music_board.png") });
+  await advance(page, freeNow, "music board");
+  check(await ev(() => G.log.length) === logLen, "the music board shows no text");
+  check(await ev(() => State.bars.sensorial) === sb - 6 && await ev(() => State.empathy) === eb + 4, "music board: sensorial -6, empathy +4");
+  check(errors.length === 0, `no console errors in the hallway (${errors.join(" | ") || "none"})`);
+  await W.ctx.close();
+}
+
+// ---------- step 5: workshop morning acceptance (join + nod: the gap twice; OP1 and OP2 take no input) ----------
+{
+  const { page, ctx, errors } = await open("?scene=w1&fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await advance(page, freeNow, "professor");
+  await holdUntil(page, "a", () => !!UI.choice, "Momento A");
+  await page.screenshot({ path: path.join(OUT, "50_w1_momentA.png") });
+  await key(page, "1");                                     // join
+  await advance(page, (s) => s.gap, "gap in A");
+  await page.screenshot({ path: path.join(OUT, "51_w1_gapA.png") });
+  await advance(page, (s) => s.choice, "Momento B");
+  await key(page, "3");                                     // nod
+  await advance(page, (s) => s.gap, "gap in B");
+  const t0 = Date.now(); let frozen = false;
+  while (Date.now() - t0 < 30000) {
+    const s = await UIState(page);
+    if (await ev(() => Scene.frozen)) { frozen = true; break; }
+    if ((s.dlg || s.gap) && !s.auto) await key(page, "e"); else await wait(page, 60);
+  }
+  check(frozen, "OP1 starts: movement and input frozen");
+  const x0 = await ev(() => Scene.lucia.x), hp0 = await ev(() => State.headphones);
+  await page.keyboard.down("a"); await wait(page, 300); await page.keyboard.up("a"); await key(page, "h");
+  check(await ev(() => Scene.lucia.x) === x0 && await ev(() => State.headphones) === hp0, "during a missed opportunity, A and H do nothing");
+  await page.screenshot({ path: path.join(OUT, "52_w1_op1.png") });
+  await page.waitForFunction(() => State.misses === 2 && !G.busy, null, { timeout: 40000 }).catch(() => {});
+  check(await ev(() => State.misses) === 2, "OP1 and OP2 play to the end on their own (misses 2)");
+  const gaps = await shown(page, "w1", "gap"), W = await ev(() => ES.w1);
+  check(gaps.length === 2 && gaps[0] === W.aJoinInner && gaps[1] === W.nodInner, `the gap appears exactly in A (join) and B (nod) (${gaps.length})`);
+  check(await ev(() => Scene.hotspot("exit").enabled), "the exit opens after Momento D");
+  check(errors.length === 0, `no console errors in workshop p1 (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+
+// ---------- full path from the title (fast text): room -> hall -> w1 -> cafe -> w2 -> noise -> ret -> summary ----------
+{
+  const { page, ctx, errors } = await open("?fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  const at = async (id) => { await advance(page, (s) => s.id === id && freeNow(s), `reach ${id}`, 40000); };
+  await key(page, "Enter");
+  await at("room");
+  await teleport(page, 160); await wait(page, 80); await key(page, "e"); await advance(page, freeNow, "window");
+  await teleport(page, 295); await wait(page, 80); await key(page, "e"); await advance(page, freeNow, "phone");
+  await page.screenshot({ path: path.join(OUT, "60_run_room.png") });
+  await teleport(page, 885); await wait(page, 80); await key(page, "e");
+  await at("hall");
+  await holdUntil(page, "d", () => !!UI.choice, "block"); await key(page, "1"); await advance(page, freeNow, "block");
+  await holdUntil(page, "d", () => !!UI.choice || !!UI.dlg, "light"); await advance(page, (s) => s.choice, "light choice"); await key(page, "1"); await advance(page, freeNow, "light");
+  await teleport(page, 640); await wait(page, 80); await key(page, "e"); await advance(page, freeNow, "note");
+  await page.screenshot({ path: path.join(OUT, "61_run_hall.png") });
+  await teleport(page, 922); await wait(page, 80); await key(page, "e");
+  await advance(page, (s) => s.id === "w1", "to w1");
+  await advance(page, freeNow, "prof");
+  await holdUntil(page, "a", () => !!UI.choice, "A"); await key(page, "2");        // ask a classmate
+  await advance(page, (s) => s.choice, "B"); await key(page, "2");                 // whiteboard guide
+  await page.waitForFunction(() => !!(Scene.hotspot("exit") || {}).enabled && !G.busy, null, { timeout: 60000 }).catch(() => {});
+  await advance(page, freeNow, "after OP2");
+  await page.screenshot({ path: path.join(OUT, "62_run_w1.png") });
+  await teleport(page, 940); await wait(page, 80); await key(page, "e");
+  await advance(page, (s) => s.id === "cafe", "to cafe");
+  await advance(page, (s) => !!s.hint || s.breath, "headphones prompt");
+  await page.screenshot({ path: path.join(OUT, "63_run_cafe_prompt.png") });
+  checkContrast(await auditContrast(page), "cafeteria headphones hint");
+  await key(page, "h");
+  // breathe: hold Space while inhaling, release while exhaling
+  let shot = false;
+  for (let i = 0; i < 600; i++) {
+    const b = await ev(() => ({ a: Breath.active, ph: Breath.phase, t: Breath.t }));
+    if (!b.a) break;
+    if (b.ph === "in") await page.keyboard.down(" "); else await page.keyboard.up(" ");
+    if (!shot && b.ph === "out") { await page.screenshot({ path: path.join(OUT, "64_run_breathing.png") }); checkContrast(await auditContrast(page), "breathing minigame"); shot = true; }
+    await wait(page, 40);
+  }
+  await page.keyboard.up(" ");
+  const acc = await ev(() => Breath.accs || []);
+  check(acc.length === 3 && acc.every((a) => a > 0.7), `three breathing cycles, in rhythm (${acc.map((a) => a.toFixed(2)).join(", ")})`);
+  await page.waitForFunction(() => Scene.hotspot("exit").enabled && !G.busy, null, { timeout: 30000 }).catch(() => {});
+  await advance(page, freeNow, "after breathing");
+  await teleport(page, 940); await wait(page, 80); await key(page, "e");
+  await advance(page, (s) => s.id === "w2", "to w2");
+  await advance(page, (s) => s.gap, "OP3 gap", 40000);
+  await page.screenshot({ path: path.join(OUT, "65_run_w2_op3.png") });
+  await advance(page, (s) => !!s.hint, "close your eyes", 40000);
+  check(await ev(() => State.g) === 100, "breaking point: Estado de Lucía at 100");
+  await page.screenshot({ path: path.join(OUT, "66_run_w2_break.png") });
+  checkContrast(await auditContrast(page), "close-your-eyes hint at peak pressure");
+  await key(page, "e");
+  await advance(page, (s) => s.id === "noise" && freeNow(s) && true, "to noise", 20000);
+  await page.waitForFunction(() => Scene.local.started && !G.busy, null, { timeout: 20000 }).catch(() => {});
+  await advance(page, freeNow, "noise intro");
+  await page.screenshot({ path: path.join(OUT, "67_run_noise.png") });
+  checkContrast(await auditContrast(page), "The Noise tips");
+  const zones = await ev(() => SCENES.noise.zones);
+  for (const x of zones) {
+    await advance(page, freeNow, "noise free");
+    await teleport(page, x); await wait(page, 100);
+    await key(page, "q"); await key(page, "e");
+  }
+  check(await ev(() => Noise.unfixed()) === 0 || await ev(() => Scene.id) !== "noise", "every zone fixed with Silencio then Armonía");
+  await page.screenshot({ path: path.join(OUT, "68_run_noise_fixed.png") });
+  await advance(page, (s) => s.id === "ret", "to return", 30000);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(OUT, "69_run_return.png") });
+  await advance(page, (s) => s.mode === "summary", "to summary", 30000);
+  await wait(page, 2600);
+  await page.screenshot({ path: path.join(OUT, "70_summary_1.png") });
+  checkContrast(await auditContrast(page), "summary page 1");
+  await key(page, "e"); await wait(page, 3400);
+  await page.screenshot({ path: path.join(OUT, "71_summary_2.png") });
+  checkContrast(await auditContrast(page), "summary page 2");
+  const st = await ev(() => ({ clues: State.clues.size, misses: State.misses, worked: State.worked, gaps: G.log.filter((l) => l.kind === "gap").map((l) => l.scene) }));
+  check(st.clues === 3 && st.misses === 3 && st.worked === 3, `summary data: clues ${st.clues}/6, misses ${st.misses}/3, worked ${st.worked}/3`);
+  check(st.gaps.length === 1 && st.gaps[0] === "w2", `with ask + board, the only gap is OP3 (${st.gaps.join(",")})`);
+  check(!(await shown(page, "cafe", "gap")).length, "no gap in the cafeteria");
+  await key(page, "e");
+  check(await mode(page) === "title", "Volver al inicio returns to the title");
+  check(errors.length === 0, `no console errors in the full run (${errors.join(" | ") || "none"})`);
   await ctx.close();
 }
 
