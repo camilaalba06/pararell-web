@@ -99,6 +99,15 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   check(await page.evaluate(() => Settings.vol.music) === 0.6, "ArrowLeft lowers music volume");
   await page.screenshot({ path: path.join(OUT, "02_options.png") });
   checkContrast(await auditContrast(page, PAN_TIMES), "options screen");
+  // Controles from Opciones: row 4
+  await key(page, "ArrowDown"); await key(page, "ArrowDown"); await key(page, "Enter");
+  check(await mode(page) === "controls", "Controles opens from Opciones");
+  const hasH = await page.evaluate(() => ES.ui.controlsList.some(([a, k]) => k === "H"));
+  check(hasH, "Controles lists H for the headphones");
+  await page.screenshot({ path: path.join(OUT, "02b_controls.png") });
+  checkContrast(await auditContrast(page, PAN_TIMES), "controls panel (from title)");
+  await key(page, "Escape");
+  check(await mode(page) === "options" && await page.evaluate(() => UI.menu) === 4, "Esc in Controles returns to Opciones");
   await key(page, "Escape");
   check(await mode(page) === "title" && await page.evaluate(() => UI.menu) === 1, "Esc returns to title");
 
@@ -108,9 +117,9 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   await page.waitForFunction(() => G.mode === "play", null, { timeout: 5000 });
   check(true, "mouse click on Empezar starts the game");
   await wait(page, 2200);
-  const x0 = await page.evaluate(() => G.sandbox.x);
+  const x0 = await page.evaluate(() => Scene.lucia.x);
   await page.keyboard.down("d"); await wait(page, 1000); await page.keyboard.up("d");
-  const x1 = await page.evaluate(() => G.sandbox.x);
+  const x1 = await page.evaluate(() => Scene.lucia.x);
   check(x1 - x0 > 45 && x1 - x0 < 75, `D moves Lucía at ~60 px/s (moved ${Math.round(x1 - x0)} px)`);
   await page.screenshot({ path: path.join(OUT, "03_play.png") });
   await key(page, "Escape");
@@ -160,18 +169,20 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   // --- Dialogue + E-key double-trigger guard
   await start(`UI.say("valeria", ES.hall.waitLine)`);
   await wait(page, 120);
-  const xBefore = await ev(() => G.sandbox.x);
+  const xBefore = await ev(() => Scene.lucia.x);
   await page.keyboard.down("d"); await wait(page, 400); await page.keyboard.up("d");
-  check(await ev(() => G.sandbox.x) === xBefore, "movement is frozen while a dialogue is open");
+  check(await ev(() => Scene.lucia.x) === xBefore, "movement is frozen while a dialogue is open");
   await key(page, "e");
-  check(await ev(() => UI.dlg && UI.dlg.done) && await ev(() => G.sandbox.interacts) === 0, "first E completes the typewriter, nothing reaches the world");
+  check(await ev(() => UI.dlg && UI.dlg.done) && await ev(() => (Scene.runs.window || 0)) === 0, "first E completes the typewriter, nothing reaches the world");
   await page.screenshot({ path: path.join(OUT, "05_dialogue.png") });
   checkContrast(await auditContrast(page), "dialogue box");
   await key(page, "e");
   check(await ev(() => UI.dlg) === null && await resolved() === "done", "second E closes the dialogue");
-  check(await ev(() => G.sandbox.interacts) === 0, "E-key guard: the E that closed the last line did not trigger an interaction");
+  check(await ev(() => (Scene.runs.window || 0)) === 0, "E-key guard: the E that closed the last line did not trigger an interaction");
   await key(page, "e");
-  check(await ev(() => G.sandbox.interacts) === 1, "the next E press does reach the world");
+  check(await ev(() => (Scene.runs.window || 0)) === 1, "the next E press does reach the world");
+  await key(page, "e"); await key(page, "e");   // finish and close the window's inner line
+  check(await ev(() => UI.dlg === null && !G.busy), "the hotspot's line closes and the player is free again");
 
   // inner line with portrait_soft; click advances too
   await start(`UI.think(ES.room.headphones)`);
@@ -181,20 +192,20 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   checkContrast(await auditContrast(page), "inner-line box");
   const mid = await uiPoint({ x: 286, y: 200 });
   await page.mouse.click(mid.x, mid.y); await wait(page, 60); await page.mouse.click(mid.x, mid.y); await wait(page, 60);
-  check(await resolved() === "done" && await ev(() => G.sandbox.interacts) === 1, "mouse clicks complete and close a line, no interaction");
+  check(await resolved() === "done" && await ev(() => (Scene.runs.window || 0)) === 1, "mouse clicks complete and close a line, no interaction");
   check(await ev(() => { State.g = 70; const t = UI.portraitFor({ who: "lucia", kind: "say" }) === Assets.img.portrait_tense; State.g = 0; return t; }), "portrait_tense when g > 65");
 
   // --- Choices: number key, arrows + E, mouse; E choosing must not reach the world
   await start(`UI.choose(ES.w1.aChoice)`);
   await key(page, "2");
   check(await resolved() === 1, "key 2 picks the second option");
-  await start(`UI.choose(ES.w1.bChoice, luciaHead())`);
+  await start(`UI.choose(ES.w1.bChoice, Scene.luciaHead())`);
   await wait(page, 100);
   await page.screenshot({ path: path.join(OUT, "07_choice_anchored.png") });
   checkContrast(await auditContrast(page), "choice options");
   await key(page, "ArrowDown"); await key(page, "ArrowDown"); await key(page, "e");
   check(await resolved() === 2, "arrows + E pick the third option");
-  check(await ev(() => G.sandbox.interacts) === 1, "the E that picked an option did not reach the world");
+  check(await ev(() => (Scene.runs.window || 0)) === 1, "the E that picked an option did not reach the world");
   await start(`UI.choose(ES.hall.blockChoice)`);
   await wait(page, 60);
   const cr = await ev(() => UI.choiceRects()[1]);
@@ -203,7 +214,7 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   check(await resolved() === 1, "mouse click picks an option");
 
   // --- The gap: inner slowly, then outer, then E closes
-  await start(`UI.gap(ES.w1.nodInner, ES.w1.nodOuter, luciaHead())`);
+  await start(`UI.gap(ES.w1.nodInner, ES.w1.nodOuter, Scene.luciaHead())`);
   await wait(page, 800);
   const g1 = await ev(() => ({ phase: UI.gapB.phase, out: UI.gapB.outChars }));
   check(g1.phase === "inner" && g1.out === 0, "gap: inner line is still typing slowly, outer not shown yet");
@@ -212,7 +223,7 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   await page.screenshot({ path: path.join(OUT, "09_gap_done.png") });
   checkContrast(await auditContrast(page), "gap bubbles");
   await key(page, "e");
-  check(await resolved() === "done" && await ev(() => G.sandbox.interacts) === 1, "gap closes on E without reaching the world");
+  check(await resolved() === "done" && await ev(() => (Scene.runs.window || 0)) === 1, "gap closes on E without reaching the world");
 
   // --- Bubbles, cards, fades
   await ev(() => { UI.bubble(300, 150, ES.hall.chatter[0]); });
@@ -256,6 +267,12 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   await page.screenshot({ path: path.join(OUT, "13_options_from_pause.png") });
   await key(page, "Escape");
   check(await mode(page) === "pause", "Esc in Options returns to pause");
+  await key(page, "ArrowDown"); await key(page, "Enter");
+  check(await mode(page) === "controls" && await ev(() => G.controlsFrom) === "pause", "Controles opens from pause");
+  await page.screenshot({ path: path.join(OUT, "13b_controls_from_pause.png") });
+  checkContrast(await auditContrast(page), "controls panel (from pause)");
+  await key(page, "Enter");
+  check(await mode(page) === "pause" && await ev(() => UI.menu) === 2, "Volver in Controles returns to pause");
   await key(page, "ArrowDown"); await key(page, "Enter");
   check(await ev(() => G.pauseConfirm && UI.menu === 1), "Salir al menú asks for confirmation, Seguir jugando selected");
   await page.screenshot({ path: path.join(OUT, "14_confirm_quit.png") });

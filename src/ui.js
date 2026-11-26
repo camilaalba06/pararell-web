@@ -18,7 +18,7 @@ const UI = {
   menu: 0,              // selected row on the current full screen
   menuRects: [],        // hit boxes of the rows drawn this frame (world units), for the mouse
   hud: false,
-  dlg: null, choice: null, gapB: null, cardB: null, bubbles: [],
+  dlg: null, choice: null, gapB: null, cardB: null, bubbles: [], caps: [], hint: null,
   audit: null,          // when an array, text() records boxes instead of drawing (contrast test)
 
   init() {
@@ -31,7 +31,8 @@ const UI = {
     this.resize();
     const pos = (e) => { const r = this.cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * VW, y: (e.clientY - r.top) / r.height * VH }; };
     this.cv.addEventListener("mousemove", (e) => { Input.mouse = pos(e); Input.mouseMoved = true; });
-    this.cv.addEventListener("mousedown", (e) => { Input.mouse = pos(e); Input.click = pos(e); Input.gesture(); });
+    this.cv.addEventListener("mousedown", (e) => { Input.mouse = pos(e); Input.click = pos(e); Input.mouseDown = true; Input.gesture(); });
+    addEventListener("mouseup", () => { Input.mouseDown = false; });
   },
 
   // Scale is computed in device pixels so world pixels stay square on 125 % / 150 % Windows displays too.
@@ -48,7 +49,7 @@ const UI = {
   },
 
   reset() {
-    this.dlg = this.choice = this.gapB = this.cardB = null; this.bubbles = [];
+    this.dlg = this.choice = this.gapB = this.cardB = null; this.bubbles = []; this.hint = null;
     this.hud = false;
   },
   // True while something on screen is waiting for the player or playing; the world must not take input.
@@ -59,20 +60,24 @@ const UI = {
     if (Settings.fast) return TUNING.ui.fastCps;
     return kind === "think" ? TUNING.ui.thinkCps : TUNING.ui.cps;
   },
-  say(who, text) { return this.openDialogue(who, text, "say"); },
-  think(text) { return this.openDialogue("lucia", text, "think"); },
-  openDialogue(who, text, kind) {
-    return new Promise((res) => { this.dlg = { who, text, kind, chars: 0, done: false, t: 0, res }; });
+  // o.auto = seconds: the line closes by itself after it finishes typing and ignores input (missed opportunities)
+  say(who, text, o = {}) { return this.openDialogue(who, text, "say", o); },
+  think(text, o = {}) { return this.openDialogue("lucia", text, "think", o); },
+  openDialogue(who, text, kind, o) {
+    return new Promise((res) => { this.dlg = { who, text, kind, chars: 0, done: false, t: 0, auto: o.auto || 0, held: 0, res }; });
   },
+  // Accepts a key of ES.names ("valeria") or a display name ("Valeria", from ES.room.phoneChat)
+  speakerKey(who) { return ES.names[who] ? who : Object.keys(ES.names).find((k) => ES.names[k] === who) || who; },
+  caption(text) { this.caps = this.caps.filter((c) => c.text !== text); this.caps.push({ text, t: 0 }); if (this.caps.length > 2) this.caps.shift(); },
   // opts: array of labels; anchor: optional {x, y} world point the options appear above (decision points)
   choose(opts, anchor = null) {
     return new Promise((res) => { this.choice = { opts, i: 0, res, anchor }; });
   },
   // The gap: the inner line appears slowly in a blue-tinted bubble, then the outer line in a normal bubble.
   // anchor = {x, y}: world point above Lucía's head.
-  gap(inner, outer, anchor) {
+  gap(inner, outer, anchor, o = {}) {
     return new Promise((res) => {
-      this.gapB = { inner, outer, anchor, phase: "inner", chars: 0, outChars: 0, t: 0, res };
+      this.gapB = { inner, outer, anchor, phase: "inner", chars: 0, outChars: 0, t: 0, auto: o.auto || 0, res };
     });
   },
   // NPC chatter: floating bubble above a world point, does not block.
@@ -94,6 +99,7 @@ const UI = {
     const f = this.fade; f.a += clamp(f.to - f.a, -f.speed * dt, f.speed * dt);
     if (f.res && this.fadeDone()) { const r = f.res; f.res = null; r(); }
     this.bubbles.forEach((b) => (b.t += dt)); this.bubbles = this.bubbles.filter((b) => b.t < b.life);
+    this.caps.forEach((c) => (c.t += dt)); this.caps = this.caps.filter((c) => c.t < 2.6);
     this.updateCard(dt);
     // Whatever consumes a confirm here calls Input.consume(), so the same E never reaches the world
     // (the E that closes the last line of a dialogue must not also trigger a hotspot).
@@ -106,6 +112,11 @@ const UI = {
   updateDialogue(dt) {
     const d = this.dlg; d.t += dt;
     if (!d.done) { d.chars += this.cps(d.kind) * dt; if (d.chars >= d.text.length) { d.chars = d.text.length; d.done = true; } }
+    if (d.auto) {
+      if (d.done) d.held += dt;
+      if (d.held >= d.auto) { this.dlg = null; d.res(); }
+      return;
+    }
     if (!this.confirmPressed()) return;
     Input.consume();
     if (!d.done) { d.chars = d.text.length; d.done = true; return; }
@@ -134,7 +145,11 @@ const UI = {
       if (g.t >= (Settings.fast ? 0.05 : TUNING.ui.gapPause)) { g.phase = "outer"; g.t = 0; }
     } else if (g.phase === "outer") {
       g.outChars = Math.min(g.outer.length, g.outChars + this.cps("say") * dt);
-      if (g.outChars >= g.outer.length) g.phase = "done";
+      if (g.outChars >= g.outer.length) { g.phase = "done"; g.t = 0; }
+    }
+    if (g.auto) {
+      if (g.phase === "done" && g.t >= g.auto) { this.gapB = null; g.res(); }
+      return;
     }
     if (!this.confirmPressed()) return;
     Input.consume();
@@ -212,7 +227,38 @@ const UI = {
     if (this.gapB) this.drawGap(camX);
     if (this.choice) this.drawChoice(camX);
     if (this.dlg) this.drawDialogue();
-    if (this.cardB) this.drawCard();
+    const P = Scene.prompt;
+    if (P && !G.busy && !this.blocking()) this.drawPrompt(P.x - camX, P.py, esText(P.label));
+    if (this.hint && !this.blocking()) this.drawHint(this.hint);
+    Breath.draw(this);
+    this.drawCaps();
+  },
+  // Hotspot prompt: an "E" key bubble with the hotspot's name above it.
+  drawPrompt(x, y, label) {
+    const u = this.u, bob = Settings.reduce ? 0 : Math.round(Math.sin(performance.now() / 300) * 1.5);
+    y += bob;
+    this.panel(x - 7, y - 7, 14, 14, 0.9, 3); u.strokeStyle = COL.paleBlue; u.lineWidth = 0.8; this.rr(x - 7, y - 7, 14, 14, 3); u.stroke();
+    this.text(ES.ui.interact, x, y - 4.5, { size: 8.5, align: "center", bold: true });
+    if (label) { const w = this.measure(label, 7.5) + 12; this.panel(x - w / 2, y - 23, w, 13, 0.9, 3); this.text(label, x, y - 21, { size: 7.5, align: "center", color: COL.cream }); }
+  },
+  drawKeyPrompt(x, y, label) {
+    const w = this.measure(label, 8, { bold: true }) + 14;
+    this.panel(x - w / 2, y - 7, w, 15, 0.9, 3);
+    this.u.strokeStyle = COL.paleBlue; this.u.lineWidth = 0.8; this.rr(x - w / 2, y - 7, w, 15, 3); this.u.stroke();
+    this.text(label, x, y - 4, { size: 8, align: "center", bold: true });
+  },
+  drawHint(t) {
+    const w = this.measure(t, 8.5, { bold: true }) + 20;
+    this.panel((VW - w) / 2, VH - 28, w, 17, 0.9, 4);
+    this.text(t, VW / 2, VH - 24, { size: 8.5, align: "center", bold: true, color: COL.paleBlue });
+  },
+  drawCaps() {
+    if (!Settings.subs) return;
+    this.caps.forEach((c, i) => {
+      const a = Math.min(1, (2.6 - c.t) * 2), w = this.measure(c.text, 7.5) + 14, y = 8 + i * 15;
+      this.u.globalAlpha = a; this.panel((VW - w) / 2, y, w, 13, 0.88, 3);
+      this.text(c.text, VW / 2, y + 2.5, { size: 7.5, align: "center", color: COL.teal }); this.u.globalAlpha = 1;
+    });
   },
 
   drawHUD() {
@@ -305,7 +351,7 @@ const UI = {
     const outerTop = sy - 6 - outerH;
     if (g.phase === "outer" || g.phase === "done") this.speechBubble(sx, sy, g.outer, Math.floor(g.outChars), 150, false);
     this.speechBubble(sx, sy, g.inner, Math.floor(g.chars), 170, true, outerTop - 10);
-    if (g.phase === "done") { this.panel(VW - 24, VH - 19, 16, 14, 0.85, 3); this.advanceMark(VW - 19, VH - 16, false, true); }
+    if (g.phase === "done" && !g.auto) { this.panel(VW - 24, VH - 19, 16, 14, 0.85, 3); this.advanceMark(VW - 19, VH - 16, false, true); }
   },
   // Blinks at 1.25 Hz (well under the 3 flashes/s limit); steady when it sits on its own tile or effects are reduced.
   advanceMark(x, y, inner, steady = false) {
@@ -342,19 +388,19 @@ const UI = {
     const d = this.dlg, u = this.u, think = d.kind === "think", x = 8, y = VH - 74, w = VW - 16, h = 66;
     u.fillStyle = think ? `rgba(${COL.innerBg},.95)` : `rgba(${COL.panel},.93)`; this.rr(x, y, w, h, 4); u.fill();
     u.strokeStyle = think ? COL.innerBorder : COL.border; u.lineWidth = 1; u.stroke();
-    const name = think ? ES.names.luciaInner : (ES.names[d.who] || d.who);
+    const name = think ? ES.names.luciaInner : (ES.names[this.speakerKey(d.who)] || d.who);
     const nw = this.measure(name, 7.5, { bold: true }) + 14;
     u.fillStyle = think ? "#232B5E" : "#4A3229"; this.rr(x + 8, y - 8, nw, 12, 3); u.fill();
-    this.text(name, x + 15, y - 6.5, { size: 7.5, bold: true, color: think ? COL.blue : (SPEAKER_COLOR[d.who] || COL.ink) });
+    this.text(name, x + 15, y - 6.5, { size: 7.5, bold: true, color: think ? COL.blue : (SPEAKER_COLOR[this.speakerKey(d.who)] || COL.ink) });
     let tx = x + 12;
     const portrait = this.portraitFor(d);
     if (portrait) { u.drawImage(portrait, x + 8, y + 6); tx = x + 8 + portrait.width + 10; }
     const o = { size: 9, italic: think, color: think ? COL.paleBlue : COL.ink };
     this.typeLines(this.wrap(d.text, x + w - tx - 14, 9, o), Math.floor(d.chars), tx, y + 11, 12, o);
-    if (d.done) this.advanceMark(x + w - 14, y + h - 13, think);
+    if (d.done && !d.auto) this.advanceMark(x + w - 14, y + h - 13, think);
   },
   portraitFor(d) {
-    if (d.who !== "lucia") return null;
+    if (this.speakerKey(d.who) !== "lucia") return null;
     const key = d.kind === "think" ? "portrait_soft" : State.g > TUNING.ui.portraitTenseAbove ? "portrait_tense" : "portrait_neutral";
     return Assets.img[key] || null;
   },
@@ -387,8 +433,21 @@ const UI = {
     const u = this.u, E = ES.ui;
     u.fillStyle = `rgba(${COL.night},.82)`; u.fillRect(0, 0, VW, VH);
     this.text(E.options, VW / 2, 40, { size: 20, align: "center", bold: true });
-    rows.forEach((r, i) => this.drawRow(i, 110, 86 + i * 26, 352, 20, r[0], r[1]));
+    rows.forEach((r, i) => this.drawRow(i, 110, 74 + i * 26, 352, 20, r[0], r[1]));
     this.text(E.optionsHint, VW / 2, VH - 26, { size: 7, align: "center", color: COL.teal });
+  },
+  drawControls() {
+    const u = this.u, E = ES.ui, list = E.controlsList, x = 96, w = VW - 192, rh = 19;
+    u.fillStyle = `rgba(${COL.night},.86)`; u.fillRect(0, 0, VW, VH);
+    this.text(E.controlsTitle, VW / 2, 26, { size: 20, align: "center", bold: true });
+    this.panel(x, 58, w, list.length * rh + 10, 0.9, 5);
+    list.forEach(([action, keys], i) => {
+      const y = 64 + i * rh;
+      if (i > 0) { u.fillStyle = "rgba(251,241,222,.12)"; u.fillRect(x + 10, y - 2, w - 20, 1); }
+      this.text(action, x + 14, y + 3, { size: 9, color: COL.cream });
+      this.text(keys, x + w - 14, y + 3, { size: 9, align: "right", color: COL.paleBlue, bold: true });
+    });
+    this.drawRow(0, VW / 2 - 90, VH - 34, 180, 20, E.back);
   },
   drawPause(confirm) {
     const u = this.u, E = ES.ui;
@@ -398,7 +457,7 @@ const UI = {
       [E.quit, E.keep].forEach((t, i) => this.drawRow(i, VW / 2 - 90, 146 + i * 26, 180, 20, t));
     } else {
       this.text(E.pause, VW / 2, 60, { size: 24, align: "center", bold: true });
-      [E.resume, E.options, E.toMenu].forEach((t, i) => this.drawRow(i, VW / 2 - 90, 110 + i * 26, 180, 20, t));
+      [E.resume, E.options, E.controlsTitle, E.toMenu].forEach((t, i) => this.drawRow(i, VW / 2 - 90, 104 + i * 26, 180, 20, t));
     }
   },
 };

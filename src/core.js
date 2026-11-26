@@ -59,7 +59,7 @@ function loadFonts(timeoutMs = 3000) {
 // Whoever reacts to a press calls Input.consume() so nothing else sees it in the same frame
 // (this is the guard against the E that closes a dialogue also triggering a hotspot).
 const Input = {
-  down: new Set(), just: new Set(), click: null, mouse: { x: -1, y: -1 }, mouseMoved: false,
+  down: new Set(), just: new Set(), click: null, mouse: { x: -1, y: -1 }, mouseMoved: false, mouseDown: false,
   isDown(...ks) { return ks.some((k) => this.down.has(k)); },
   was(...ks) { return ks.some((k) => this.just.has(k)); },
   confirm() { return this.was("e", "enter", " "); },
@@ -77,7 +77,7 @@ addEventListener("keydown", (e) => {
   Input.gesture();
 });
 addEventListener("keyup", (e) => { Input.down.delete(normKey(e)); });
-addEventListener("blur", () => Input.down.clear());
+addEventListener("blur", () => { Input.down.clear(); Input.mouseDown = false; });
 
 // ---------- game clock ----------
 // Advances only while the game is running (not paused), so scripted waits freeze with the pause menu.

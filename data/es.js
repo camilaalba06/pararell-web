@@ -19,12 +19,29 @@ window.ES = {
     breathGood: "Tu respiración marca el ritmo.", breathRetry: "Otra vez. Sin prisa.",
     silencio: "Q · Silencio", armonia: "E · Armonía",
     silencioTip: "Aquieta una zona de ruido unos segundos.", armoniaTip: "Fija una zona ya silenciada para que no vuelva.",
+    controlsTitle: "Controles",
+    controlsList: [
+      ["Moverse", "A / D o flechas"],
+      ["Interactuar", "E"],
+      ["Audífonos", "H"],
+      ["Pausa", "Esc"],
+      ["Avanzar el texto", "E, Enter, Espacio o clic"],
+      ["Elegir una opción", "1 / 2 / 3, flechas y E, o clic"],
+      ["Respirar (cafetería)", "Mantener Espacio"],
+      ["Silencio / Armonía (adentro)", "Q / E"]
+    ],
     loading: "Cargando…", optionsHint: "← → cambiar  ·  ↑ ↓ elegir  ·  E aceptar  ·  Esc volver"
   },
   names: {
     lucia: "Lucía", luciaInner: "Lucía (interior)", valeria: "Valeria", mateo: "Mateo", julian: "Julián",
     prof: "Profesor Ríos", curiosa: "Compañera", taza: "Compañera de mesa", note: "Nota",
     student1: "Estudiante 1", student2: "Estudiante 2", student3: "Estudiante 3"
+  },
+  captions: {
+    sfx: { buzz: "[vibra el teléfono]", headOn: "[audífonos puestos]", headOff: "[audífonos fuera]", whoosh: "[silencio]", chord: "[armonía]",
+      breathIn: "[inhala]", breathOut: "[exhala]", swell: "[cierra los ojos]", paper: "[papel]", hum: "[zumbido de la luz]", door: "[puerta]" },
+    music: { hall: "[murmullo del pasillo]", board: "[música]", workshop: "[voces del taller]", afternoon: "[voces que se superponen]",
+      noise: "[voces que no se entienden]", resolve: "[la música se resuelve]" }
   },
   cards: { morning: "Mañana", noon: "Mediodía", afternoon: "Tarde", inner: "" },
   room: {
