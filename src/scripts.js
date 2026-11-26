@@ -51,6 +51,12 @@ const SCRIPTS = {
 
   // ---------------- Hallway ----------------
   hall: {
+    forward() {
+      const d = Scene.def, loc = Scene.local;
+      if (!loc.block) return { x: d.blockAt + 12 };
+      if (!loc.light) return { x: d.strip.triggerAt + 8 };
+      return null;                                    // then the door (an unlocked exit)
+    },
     async enter(S) {
       await S.card(ES.cards.morning);
       await S.fade(0, 0.8);
@@ -114,6 +120,11 @@ const SCRIPTS = {
 
   // ---------------- Workshop, morning ----------------
   w1: {
+    forward() {
+      if (!Scene.local.a) return { x: Scene.def.momentAAt - 12 };   // the group, on the left
+      if (Scene.hotspot("exit").locked) return { wait: true };
+      return null;
+    },
     async enter(S) {
       await S.fade(0, 0.8);
       await S.say("prof", ES.w1.prof);
@@ -187,7 +198,7 @@ const SCRIPTS = {
       await missedLine(S, "think", W.dThink2);
       countMiss(S, TB().op2);
       S.freeze(false);
-      Scene.hotspot("exit").enabled = true;
+      Scene.hotspot("exit").locked = false;
     },
     hot: {
       board: (S) => readBoard(S),
@@ -197,6 +208,11 @@ const SCRIPTS = {
 
   // ---------------- Cafeteria ----------------
   cafe: {
+    forward() {
+      if (Scene.waiter && !State.headphones) return { key: "h" };
+      if (Scene.hotspot("exit").locked) return { wait: true };
+      return null;
+    },
     async enter(S) {
       await S.card(ES.cards.noon);
       await S.fade(0, 0.8);
@@ -210,13 +226,14 @@ const SCRIPTS = {
       await S.breathe();
       S.addEmpathy(TE().breathDone);
       await S.think(ES.cafe.think2);
-      Scene.hotspot("exit").enabled = true;
+      Scene.hotspot("exit").locked = false;
     },
     hot: { async exit(S) { await S.goto("w2"); } },
   },
 
   // ---------------- Workshop, afternoon ----------------
   w2: {
+    forward() { return Scene.waiter ? { key: "e" } : { wait: true }; },
     async enter(S) {
       await S.card(ES.cards.afternoon);
       await S.fade(0, 0.8);
@@ -264,6 +281,7 @@ const SCRIPTS = {
 
   // ---------------- Return ----------------
   ret: {
+    forward() { return { wait: true }; },
     async enter(S) {
       Scene.lucia.aura = 1;           // faint blue, only on her, only the player sees it
       Scene.lucia.face = -1;

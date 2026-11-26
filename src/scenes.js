@@ -40,9 +40,24 @@ const Scene = {
     const e = this.epoch; G.busy = true;
     return (async () => {
       try { await fn(S); }
-      catch (err) { if (err !== CANCEL) console.error(err); }
+      catch (err) { if (err !== CANCEL) { console.error(err); if (e === this.epoch) this.recover(); } }
       finally { if (e === this.epoch) G.busy = false; }
     })();
+  },
+  // Safety net: if a script ever breaks, give the player their movement back and open the exits,
+  // so the day can always continue.
+  recover() {
+    this.frozen = false; this.waiter = null; UI.hint = null; Breath.stop();
+    UI.dlg = UI.choice = UI.gapB = null;
+    for (const h of this.hot) if (h.exit) h.locked = false;
+  },
+  // Where the day continues from here: { x } to walk to (and press E if a hotspot is there),
+  // { key } to press, or { wait: true } when a beat is playing by itself. Used by the objective arrow and the tests.
+  forward() {
+    const f = this.hooks.forward ? this.hooks.forward() : null;
+    if (f) return f;
+    const ex = this.hot.find((h) => h.exit && !h.locked);
+    return ex ? { x: ex.x, hot: ex.id } : null;
   },
 
   camTarget() { return clamp(this.lucia.x - VW / 2, 0, WORLD_W - VW); },
@@ -61,6 +76,7 @@ const Scene = {
   },
 
   interact(h) {
+    if (h.locked) { UI.notice(esText(h.lockedMsg)); return; }
     const fn = this.hooks.hot && this.hooks.hot[h.id];
     if (!fn) return;
     this.runs[h.id] = (this.runs[h.id] || 0) + 1;

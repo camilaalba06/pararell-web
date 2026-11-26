@@ -36,6 +36,13 @@ const Noise = {
 };
 
 SCRIPTS.noise = {
+  forward() {
+    if (!Scene.local.started || Scene.local.done || !Noise.zones) return { wait: true };
+    const L = Scene.lucia.x, open = Noise.zones.filter((z) => z.state !== "fixed");
+    if (!open.length) return { wait: true };
+    const z = open.reduce((a, b) => (Math.abs(a.x - L) < Math.abs(b.x - L) ? a : b));
+    return { x: z.x, key: z.state === "loud" ? "q" : "e", zone: true };
+  },
   async enter(S) {
     Noise.setup();
     Scene.local.started = false;

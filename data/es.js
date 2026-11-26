@@ -43,6 +43,11 @@ window.ES = {
     music: { hall: "[murmullo del pasillo]", board: "[música]", workshop: "[voces del taller]", afternoon: "[voces que se superponen]",
       noise: "[voces que no se entienden]", resolve: "[la música se resuelve]" }
   },
+  // Short messages when E is pressed on an exit that is not open yet (written by Claude; review)
+  locked: {
+    w1Exit: "Todavía no. Primero, el trabajo con el grupo.",
+    cafeExit: "Todavía no. Primero, un momento para mí."
+  },
   cards: { morning: "Mañana", noon: "Mediodía", afternoon: "Tarde", inner: "" },
   room: {
     labels: { headphones: "Auriculares", desk: "Escritorio y afiche", piano: "Piano", window: "Ventana", phone: "Teléfono", door: "Puerta" },

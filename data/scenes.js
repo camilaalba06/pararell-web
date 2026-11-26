@@ -1,6 +1,7 @@
 // Scene layout: backgrounds, floors, spawns, hotspots and NPC positions (world coordinates, world 966 x 322).
 // x / w: hotspot centre and width (in range when |lucia.x - x| < w / 2 + 22). py: where the "E" prompt floats.
 // label: key in ES (dot path). emp: empathy key in TUNING.empathy, given once per hotspot. clue: counts as a room clue.
+// exit: leads to the next scene. locked + lockedMsg (ES path): the prompt still shows and E explains what is missing.
 // Coordinates were measured on the backgrounds by hand; adjust freely.
 // hue: small hue-rotate for repeated background students (large values turn skin blue or green, so keep it under ~20).
 (function () {
@@ -25,7 +26,7 @@
         { id: "desk", x: 425, w: 150, py: 150, label: "room.labels.desk", emp: "roomClue", clue: true },
         { id: "headphones", x: 606, w: 44, py: 82, label: "room.labels.headphones", emp: "roomClue", clue: true },
         { id: "piano", x: 650, w: 150, py: 156, label: "room.labels.piano", emp: "roomClue", clue: true },
-        { id: "door", x: 885, w: 130, py: 112, label: "room.labels.door", emp: "roomClue", clue: true },
+        { id: "door", x: 885, w: 130, py: 112, label: "room.labels.door", emp: "roomClue", clue: true, exit: true },
       ],
     },
     hall: {
@@ -36,7 +37,7 @@
         { id: "music", x: 456, w: 120, py: 70, label: "hall.labels.music", emp: "hallBoard" },
         { id: "design", x: 640, w: 110, py: 62, label: "hall.labels.design", emp: "hallBoard" },
         { id: "flyers", x: 792, w: 150, py: 66, label: "hall.labels.flyers", emp: "hallBoard" },
-        { id: "door", x: 922, w: 50, py: 104, label: "hall.labels.door" },
+        { id: "door", x: 922, w: 50, py: 104, label: "hall.labels.door", exit: true },
       ],
       npcs: [
         { id: "s1", key: "n01_calmo", x: 238 },
@@ -49,14 +50,14 @@
       momentAAt: 400, groupSpot: 318, askSpot: 535,
       hotspots: [
         { id: "board", x: 583, w: 200, py: 92, label: "w1.boardTitle" },
-        { id: "exit", x: 940, w: 40, py: 150, label: "w1.exit", enabled: false },
+        { id: "exit", x: 940, w: 40, py: 150, label: "w1.exit", exit: true, locked: true, lockedMsg: "locked.w1Exit" },
       ],
       npcs: workshopCast,
     },
     cafe: {
       bg: "cafe", set: "cafe", floor: 304, spawn: 40, face: 1, music: "cafe", light: "noon",
       seat: 360,
-      hotspots: [{ id: "exit", x: 940, w: 40, py: 150, label: "w1.exit", enabled: false }],
+      hotspots: [{ id: "exit", x: 940, w: 40, py: 150, label: "w1.exit", exit: true, locked: true, lockedMsg: "locked.cafeExit" }],
       npcs: [{ id: "taza", key: "n02_taza", x: 525, face: -1 }],
     },
     w2: {

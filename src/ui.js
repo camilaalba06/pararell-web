@@ -54,7 +54,7 @@ const UI = {
   },
 
   reset() {
-    this.dlg = this.choice = this.gapB = this.cardB = null; this.bubbles = []; this.hint = null;
+    this.dlg = this.choice = this.gapB = this.cardB = null; this.bubbles = []; this.hint = null; this.noticeB = null;
     this.hud = false;
   },
   // True while something on screen is waiting for the player or playing; the world must not take input.
@@ -74,6 +74,7 @@ const UI = {
   },
   // Accepts a key of ES.names ("valeria") or a display name ("Valeria", from ES.room.phoneChat)
   speakerKey(who) { return ES.names[who] ? who : Object.keys(ES.names).find((k) => ES.names[k] === who) || who; },
+  notice(text) { this.noticeB = { text, t: 0 }; },
   caption(text) { this.caps = this.caps.filter((c) => c.text !== text); this.caps.push({ text, t: 0 }); if (this.caps.length > 2) this.caps.shift(); },
   // opts: array of labels; anchor: optional {x, y} world point the options appear above (decision points)
   choose(opts, anchor = null) {
@@ -108,6 +109,7 @@ const UI = {
     if (f.res && this.fadeDone()) { const r = f.res; f.res = null; r(); }
     this.bubbles.forEach((b) => (b.t += dt)); this.bubbles = this.bubbles.filter((b) => b.t < b.life);
     this.caps.forEach((c) => (c.t += dt)); this.caps = this.caps.filter((c) => c.t < 2.6);
+    if (this.noticeB) { this.noticeB.t += dt; if (this.noticeB.t > 2.6) this.noticeB = null; }
     this.updateCard(dt);
     // Whatever consumes a confirm here calls Input.consume(), so the same E never reaches the world
     // (the E that closes the last line of a dialogue must not also trigger a hotspot).
@@ -244,6 +246,12 @@ const UI = {
     if (this.hint && !this.blocking()) this.drawHint(this.hint);
     Breath.draw(this);
     this.drawCaps();
+    if (this.noticeB) {
+      const n = this.noticeB, a = Math.min(1, (2.6 - n.t) * 2), w = this.measure(n.text, 8.5) + 22;
+      this.u.globalAlpha = a; this.panel((VW - w) / 2, VH - 106, w, 18, 0.92, 4);
+      this.u.strokeStyle = COL.border; this.u.lineWidth = 0.8; this.rr((VW - w) / 2, VH - 106, w, 18, 4); this.u.stroke();
+      this.text(n.text, VW / 2, VH - 101.5, { size: 8.5, align: "center", color: COL.cream }); this.u.globalAlpha = 1;
+    }
   },
   // Hotspot prompt: an "E" key bubble with the hotspot's name above it.
   drawPrompt(x, y, label) {

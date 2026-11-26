@@ -5,11 +5,24 @@
 None open. All 167 checks in `tests/smoke.mjs` pass.
 
 ### Fixed during the run
+
 - Contrast audit failed on afternoon chatter (failed twice, parked here, then fixed): the chatter
   and the rising bars started underneath the "Tarde" time card. Now the afternoon (and the
   hallway crowd) only start once the card is gone, and OP3's 14 s count from that moment.
 
+## Playtest round 1 (2026-11-26)
+
+- "Stuck in the first workshop scene": no code-level soft-lock was found. `tests/explore.mjs` (a player
+  that answers everything at random and sweeps the room pressing E everywhere) finishes every scene,
+  at normal and fast speed, with several seeds. The likely cause was perceptual: Lucía arrives next to
+  the exit, which stayed silent and invisible until after Momento D, and Momento A only starts left of
+  x 400, with nothing pointing there. Fixed with: exits that are locked still show their prompt and say
+  what is missing; an objective line per scene; an arrow on the next target (`Scene.forward()`); and a
+  safety net that unlocks exits if a scene script ever throws.
+- Objective lines (`ES.obj`) and locked-exit messages (`ES.locked`) were written by Claude; review the wording.
+
 ## Decisions made without asking (please review)
+
 - Room: the door counts as the sixth clue (Guion: "Seis puntos de interacción… cada pista leída").
   Reading it also leaves the room, so every finished run reads at least that one.
 - Phone: the group chat is shown as normal dialogue lines (Valeria, Mateo), not a phone overlay.
@@ -27,6 +40,7 @@ None open. All 167 checks in `tests/smoke.mjs` pass.
 - Captions text (`ES.captions`) was written by Claude; review the wording.
 
 ## Known rough edges
+
 - Pixelify Sans draws "5" like "S" at these sizes ("Dura unos 15 minutos" reads "1S"). The "fl"/"fi"
   ligature bug ("Aechas") is fixed in code. Options: keep, or use another pixel font for digits.
 - No parallax: each scene is a single painted image. Light shafts and dust move at a different rate

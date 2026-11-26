@@ -1,6 +1,7 @@
 // Browser smoke test. Run from tests/:  npm i  &&  node smoke.mjs
 // Serves the game folder itself and drives the installed Edge (or Chrome with BROWSER=chrome).
 import { chromium } from "playwright-core";
+import { explore } from "./explore.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,6 +24,8 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, r));
 const BASE = `http://localhost:${server.address().port}/`;
+const ONLY = process.argv.slice(2);   // optional: node smoke.mjs softlock room ...  runs only those sections
+const want = (tag) => !ONLY.length || ONLY.includes(tag);
 
 const browser = await chromium.launch({ channel: process.env.BROWSER === "chrome" ? "chrome" : "msedge", headless: true });
 let failures = 0;
@@ -80,6 +83,7 @@ function checkContrast(list, where) {
 // the title pan position is span/2 + sin(0.05 t) * span/2; these t values sweep it end to end
 const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
 
+if (want("step1")) {
 // ---------- step 1: skeleton ----------
 {
   const { page, ctx, errors } = await open();
@@ -131,6 +135,8 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   await ctx.close();
 }
 
+}
+if (want("step2")) {
 // ---------- step 2: state, HUD, dialogue, choices, gap, bubbles, cards, fades, pause ----------
 {
   const { page, ctx, errors } = await open();
@@ -307,6 +313,63 @@ async function advance(page, stop, label, timeout = 40000) {
 const freeNow = (s) => !s.busy && !s.dlg && !s.gap && !s.choice && !s.card && s.mode === "play";
 const teleport = (page, x) => page.evaluate((x) => { Scene.lucia.x = x; G.camX = Scene.camTarget(); }, x);
 
+}
+if (want("softlock")) {
+// ---------- soft-lock: every scene can always be finished ----------
+// 1) Explorer: a player who does not know where to go (random choices, sweeps the room, E at every prompt).
+//    Fails if a full sweep changes nothing (no input can progress).
+for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret"]) {
+  const r = await explore(browser, BASE, sc, { seed: 11 + sc.length });
+  check(r.ok && r.errors.length === 0, `explorer finishes ${sc} with no soft-lock (${r.ok ? r.sweeps + " sweeps" : r.reason + " " + JSON.stringify(r.state || {})}${r.errors.length ? " errors: " + r.errors.join(" | ") : ""})`);
+}
+// 2) Guided player: only follows Scene.forward() (the same target the objective arrow shows).
+//    Whenever the player is free to act, forward() must name a way on.
+for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret"]) {
+  const { page, ctx, errors } = await open(`?scene=${sc}&fast=1`);
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  let missing = 0, done = false;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 90000) {
+    const s = await UIState(page);
+    if (sc === "ret" ? s.mode === "summary" : s.id !== sc) { done = true; break; }
+    if (s.breath) { const ph = await ev(() => Breath.phase); if (ph === "in") await page.keyboard.down(" "); else await page.keyboard.up(" "); await wait(page, 40); continue; }
+    await page.keyboard.up(" ");
+    if (s.choice) { await key(page, "1"); continue; }
+    if ((s.dlg || s.gap) && !s.auto) { await key(page, "e"); continue; }
+    const f = await ev(() => Scene.forward());
+    if (freeNow(s) && !f) { missing++; if (missing === 1) await page.screenshot({ path: path.join(OUT, `softlock_guided_${sc}.png`) }); }
+    if (!f || f.wait) { await wait(page, 100); continue; }
+    if (f.x != null) {
+      const x = await ev(() => Scene.lucia.x);
+      if (Math.abs(x - f.x) > 8 && freeNow(s)) { const k = f.x < x ? "a" : "d"; await page.keyboard.down(k); await wait(page, Math.min(400, Math.abs(x - f.x) * 4)); await page.keyboard.up(k); continue; }
+    }
+    if (!freeNow(s) && !f.key) { await wait(page, 80); continue; }
+    await key(page, f.key || "e");
+  }
+  check(done && missing === 0, `guided by forward() alone, ${sc} reaches the next scene and always shows a way on (${done ? "done" : "stuck"}, ${missing} free moments without one)`);
+  check(errors.length === 0, `no console errors (guided ${sc}) (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+// 3) A locked exit answers instead of doing nothing
+{
+  const { page, ctx } = await open("?scene=w1&fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await advance(page, freeNow, "professor");
+  await teleport(page, 940); await wait(page, 120);
+  check(await ev(() => Scene.prompt && Scene.prompt.id) === "exit", "the locked workshop exit still shows its prompt");
+  await key(page, "e"); await wait(page, 100);
+  check(await ev(() => UI.noticeB && UI.noticeB.text === ES.locked.w1Exit), "E on the locked exit says what is missing");
+  await page.screenshot({ path: path.join(OUT, "90_locked_exit.png") });
+  checkContrast(await auditContrast(page), "locked-exit message");
+  // a crashed script must not strand the player
+  await ev(() => Scene.run(async () => { throw new Error("test crash"); }));
+  await wait(page, 150);
+  check(await ev(() => !G.busy && !Scene.hotspot("exit").locked), "if a script breaks, the player gets control back and the exit opens");
+  await ctx.close();
+}
+
+}
+if (want("room")) {
 // ---------- step 3: room acceptance ----------
 {
   const { page, ctx, errors } = await open("?scene=room");
@@ -348,6 +411,8 @@ const teleport = (page, x) => page.evaluate((x) => { Scene.lucia.x = x; G.camX =
   await ctx.close();
 }
 
+}
+if (want("scenes")) {
 // ---------- every ?scene= loads ----------
 for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret", "sum"]) {
   const { page, ctx, errors } = await open(`?scene=${sc}`);
@@ -369,6 +434,8 @@ async function holdUntil(page, k, cond, label, timeout = 20000) {
 }
 const shown = (page, scene, kind) => page.evaluate(([scene, kind]) => G.log.filter((l) => l.scene === scene && l.kind === kind).map((l) => l.text), [scene, kind]);
 
+}
+if (want("hall")) {
 // ---------- step 4: hallway acceptance ----------
 async function hallRun(choice) {
   const { page, ctx, errors } = await open("?scene=hall&fast=1");
@@ -412,6 +479,8 @@ async function hallRun(choice) {
   await W.ctx.close();
 }
 
+}
+if (want("w1")) {
 // ---------- step 5: workshop morning acceptance (join + nod: the gap twice; OP1 and OP2 take no input) ----------
 {
   const { page, ctx, errors } = await open("?scene=w1&fast=1");
@@ -440,11 +509,13 @@ async function hallRun(choice) {
   check(await ev(() => State.misses) === 2, "OP1 and OP2 play to the end on their own (misses 2)");
   const gaps = await shown(page, "w1", "gap"), W = await ev(() => ES.w1);
   check(gaps.length === 2 && gaps[0] === W.aJoinInner && gaps[1] === W.nodInner, `the gap appears exactly in A (join) and B (nod) (${gaps.length})`);
-  check(await ev(() => Scene.hotspot("exit").enabled), "the exit opens after Momento D");
+  check(await ev(() => !Scene.hotspot("exit").locked), "the exit opens after Momento D");
   check(errors.length === 0, `no console errors in workshop p1 (${errors.join(" | ") || "none"})`);
   await ctx.close();
 }
 
+}
+if (want("run")) {
 // ---------- full path from the title (fast text): room -> hall -> w1 -> cafe -> w2 -> noise -> ret -> summary ----------
 {
   const { page, ctx, errors } = await open("?fast=1");
@@ -466,7 +537,7 @@ async function hallRun(choice) {
   await advance(page, freeNow, "prof");
   await holdUntil(page, "a", () => !!UI.choice, "A"); await key(page, "2");        // ask a classmate
   await advance(page, (s) => s.choice, "B"); await key(page, "2");                 // whiteboard guide
-  await page.waitForFunction(() => !!(Scene.hotspot("exit") || {}).enabled && !G.busy, null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => !(Scene.hotspot("exit") || { locked: true }).locked && !G.busy, null, { timeout: 60000 }).catch(() => {});
   await advance(page, freeNow, "after OP2");
   await page.screenshot({ path: path.join(OUT, "62_run_w1.png") });
   await teleport(page, 940); await wait(page, 80); await key(page, "e");
@@ -487,7 +558,7 @@ async function hallRun(choice) {
   await page.keyboard.up(" ");
   const acc = await ev(() => Breath.accs || []);
   check(acc.length === 3 && acc.every((a) => a > 0.7), `three breathing cycles, in rhythm (${acc.map((a) => a.toFixed(2)).join(", ")})`);
-  await page.waitForFunction(() => Scene.hotspot("exit").enabled && !G.busy, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForFunction(() => !Scene.hotspot("exit").locked && !G.busy, null, { timeout: 30000 }).catch(() => {});
   await advance(page, freeNow, "after breathing");
   await teleport(page, 940); await wait(page, 80); await key(page, "e");
   await advance(page, (s) => s.id === "w2", "to w2");
@@ -531,6 +602,8 @@ async function hallRun(choice) {
   await ctx.close();
 }
 
+}
+if (want("pressure")) {
 // ---------- step 8: pressure visuals, reduced effects, synth audio ----------
 for (const reduce of [false, true]) {
   const { page, ctx, errors } = await open(`?scene=w2&fast=1${reduce ? "&reduce=1" : ""}`);
@@ -562,6 +635,8 @@ for (const reduce of [false, true]) {
   await ctx.close();
 }
 
+}
+if (want("play")) {
 // ---------- step 9: playtest paths ----------
 // Momento A "Esperar y observar" + Momento B "Preguntar directamente"; E guard on the whiteboard and exit
 {
@@ -602,7 +677,7 @@ for (const reduce of [false, true]) {
   check(r.accs.length === 3 && r.accs.every((a) => a <= 0.55) && msgs.has(r.retry), `never holding Space: three cycles, low accuracy, "${r.retry}" shown`);
   check(r.s > 0 && r.s < 30, `still some relief, no failure (sensorial ${r.s.toFixed(1)} from 30)`);
   await advance(page, (s) => freeNow(s), "after breathing");
-  check(await ev(() => Scene.hotspot("exit").enabled) && (await shown(page, "cafe", "gap")).length === 0, "cafeteria continues, no gap");
+  check(await ev(() => !Scene.hotspot("exit").locked) && (await shown(page, "cafe", "gap")).length === 0, "cafeteria continues, no gap");
   check(errors.length === 0, `no console errors (breathing) (${errors.join(" | ") || "none"})`);
   await ctx.close();
 }
@@ -643,6 +718,8 @@ for (const reduce of [false, true]) {
   await ctx.close();
 }
 
+}
+if (want("step1")) {
 // Windows 125 % display: world pixels must stay an integer number of device pixels
 {
   const { page, ctx, errors } = await open("?reduce=1", { width: 1280, height: 720 }, 1.25);
@@ -653,6 +730,7 @@ for (const reduce of [false, true]) {
   await ctx.close();
 }
 
+}
 await browser.close();
 server.close();
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
