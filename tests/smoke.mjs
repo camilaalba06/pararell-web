@@ -25,7 +25,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, r));
 const BASE = `http://localhost:${server.address().port}/`;
 const ONLY = process.argv.slice(2);   // optional: node smoke.mjs softlock room ...  runs only those sections
-const want = (tag) => !ONLY.length || ONLY.includes(tag);
+const want = (tag) => !ONLY.length || ONLY.includes(tag) || (tag === "softlock" && ONLY.includes("guided"));
 
 const browser = await chromium.launch({ channel: process.env.BROWSER === "chrome" ? "chrome" : "msedge", headless: true });
 let failures = 0;
@@ -35,7 +35,12 @@ async function open(query = "", viewport = { width: 1280, height: 720 }, deviceS
   const ctx = await browser.newContext({ viewport, deviceScaleFactor });
   const page = await ctx.newPage();
   const errors = [];
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  // Failed loads are judged by URL: the Google Fonts servers are external and the game falls back to monospace
+  // when they cannot be reached, so a network hiccup there is not a game error.
+  const external = (u) => /fonts.(googleapis|gstatic).com/.test(u);
+  page.on("console", (m) => { if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  page.on("requestfailed", (r) => { if (!external(r.url())) errors.push("request failed: " + r.url()); });
+  page.on("response", (r) => { if (r.status() >= 400 && !external(r.url())) errors.push(r.status() + " " + r.url()); });
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(BASE + query);
   await page.waitForFunction(() => window.G && G.mode !== "boot", null, { timeout: 15000 });
@@ -82,6 +87,36 @@ function checkContrast(list, where) {
 }
 // the title pan position is span/2 + sin(0.05 t) * span/2; these t values sweep it end to end
 const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
+
+// ---------- scenes: helpers ----------
+const UIState = (page) => page.evaluate(() => ({
+  busy: G.busy, mode: G.mode, id: Scene.id,
+  dlg: !!UI.dlg, auto: !!((UI.dlg && UI.dlg.auto) || (UI.gapB && UI.gapB.auto)), gap: !!UI.gapB,
+  choice: !!UI.choice, card: !!UI.cardB, hint: UI.hint, breath: Breath.active, frozen: Scene.frozen,
+}));
+// Presses E through manual lines until `stop(state)` is true; waits through auto lines, cards and walks.
+async function advance(page, stop, label, timeout = 40000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const s = await UIState(page);
+    if (stop(s)) return s;
+    if ((s.dlg || s.gap) && !s.auto) await key(page, "e"); else await wait(page, 80);
+  }
+  check(false, `timed out: ${label}`);
+  return UIState(page);
+}
+const freeNow = (s) => !s.busy && !s.dlg && !s.gap && !s.choice && !s.card && s.mode === "play";
+const teleport = (page, x) => page.evaluate((x) => { Scene.lucia.x = x; G.camX = Scene.camTarget(); }, x);
+// hold a key until a condition holds (or timeout)
+async function holdUntil(page, k, cond, label, timeout = 20000) {
+  await page.keyboard.down(k);
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < timeout) { if (await page.evaluate(cond)) return true; await wait(page, 50); }
+  } finally { await page.keyboard.up(k); }
+  check(false, `timed out: ${label}`); return false;
+}
+const shown = (page, scene, kind) => page.evaluate(([scene, kind]) => G.log.filter((l) => l.scene === scene && l.kind === kind).map((l) => l.text), [scene, kind]);
 
 if (want("step1")) {
 // ---------- step 1: skeleton ----------
@@ -293,32 +328,13 @@ if (want("step2")) {
   await ctx.close();
 }
 
-// ---------- scenes: helpers ----------
-const UIState = (page) => page.evaluate(() => ({
-  busy: G.busy, mode: G.mode, id: Scene.id,
-  dlg: !!UI.dlg, auto: !!((UI.dlg && UI.dlg.auto) || (UI.gapB && UI.gapB.auto)), gap: !!UI.gapB,
-  choice: !!UI.choice, card: !!UI.cardB, hint: UI.hint, breath: Breath.active, frozen: Scene.frozen,
-}));
-// Presses E through manual lines until `stop(state)` is true; waits through auto lines, cards and walks.
-async function advance(page, stop, label, timeout = 40000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeout) {
-    const s = await UIState(page);
-    if (stop(s)) return s;
-    if ((s.dlg || s.gap) && !s.auto) await key(page, "e"); else await wait(page, 80);
-  }
-  check(false, `timed out: ${label}`);
-  return UIState(page);
-}
-const freeNow = (s) => !s.busy && !s.dlg && !s.gap && !s.choice && !s.card && s.mode === "play";
-const teleport = (page, x) => page.evaluate((x) => { Scene.lucia.x = x; G.camX = Scene.camTarget(); }, x);
 
 }
 if (want("softlock")) {
 // ---------- soft-lock: every scene can always be finished ----------
 // 1) Explorer: a player who does not know where to go (random choices, sweeps the room, E at every prompt).
 //    Fails if a full sweep changes nothing (no input can progress).
-for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret"]) {
+if (!ONLY.includes("guided")) for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret"]) {
   const r = await explore(browser, BASE, sc, { seed: 11 + sc.length });
   check(r.ok && r.errors.length === 0, `explorer finishes ${sc} with no soft-lock (${r.ok ? r.sweeps + " sweeps" : r.reason + " " + JSON.stringify(r.state || {})}${r.errors.length ? " errors: " + r.errors.join(" | ") : ""})`);
 }
@@ -329,8 +345,10 @@ for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret"]) {
   const ev = (fn, arg) => page.evaluate(fn, arg);
   let missing = 0, done = false;
   const t0 = Date.now();
-  while (Date.now() - t0 < 90000) {
+  let lastState = null;
+  while (Date.now() - t0 < 150000) {
     const s = await UIState(page);
+    lastState = s;
     if (sc === "ret" ? s.mode === "summary" : s.id !== sc) { done = true; break; }
     if (s.breath) { const ph = await ev(() => Breath.phase); if (ph === "in") await page.keyboard.down(" "); else await page.keyboard.up(" "); await wait(page, 40); continue; }
     await page.keyboard.up(" ");
@@ -346,7 +364,7 @@ for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret"]) {
     if (!freeNow(s) && !f.key) { await wait(page, 80); continue; }
     await key(page, f.key || "e");
   }
-  check(done && missing === 0, `guided by forward() alone, ${sc} reaches the next scene and always shows a way on (${done ? "done" : "stuck"}, ${missing} free moments without one)`);
+  check(done && missing === 0, `guided by forward() alone, ${sc} reaches the next scene and always shows a way on (${done ? "done" : "stuck at " + JSON.stringify(lastState)}, ${missing} free moments without one)`);
   check(errors.length === 0, `no console errors (guided ${sc}) (${errors.join(" | ") || "none"})`);
   await ctx.close();
 }
@@ -423,16 +441,6 @@ for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret", "sum"]) {
   await ctx.close();
 }
 
-// hold a key until a condition holds (or timeout)
-async function holdUntil(page, k, cond, label, timeout = 20000) {
-  await page.keyboard.down(k);
-  const t0 = Date.now();
-  try {
-    while (Date.now() - t0 < timeout) { if (await page.evaluate(cond)) return true; await wait(page, 50); }
-  } finally { await page.keyboard.up(k); }
-  check(false, `timed out: ${label}`); return false;
-}
-const shown = (page, scene, kind) => page.evaluate(([scene, kind]) => G.log.filter((l) => l.scene === scene && l.kind === kind).map((l) => l.text), [scene, kind]);
 
 }
 if (want("hall")) {

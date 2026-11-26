@@ -42,7 +42,8 @@ export async function explore(browser, base, scene, { seed = 1, maxSweeps = 14, 
   let rnd = seed; const rand = (n) => { rnd = (rnd * 16807) % 2147483647; return rnd % n; };
   const ev = (f, a) => page.evaluate(f, a);
   const st = () => ev(() => ({ id: Scene.id, mode: G.mode, dlg: !!UI.dlg, auto: !!((UI.dlg && UI.dlg.auto) || (UI.gapB && UI.gapB.auto)), gap: !!UI.gapB,
-    choice: UI.choice ? UI.choice.opts.length : 0, busy: G.busy, breath: Breath.active, phase: Breath.phase, prompt: Scene.prompt && Scene.prompt.id, x: Scene.lucia ? Scene.lucia.x : 0, card: !!UI.cardB }));
+    choice: UI.choice ? UI.choice.opts.length : 0, busy: G.busy, waiting: !!Scene.waiter, breath: Breath.active, phase: Breath.phase, prompt: Scene.prompt ? Scene.prompt.id : (Scene.local && Scene.local.zone ? "zone" + Scene.local.zone.x : null),
+    promptKey: Scene.prompt ? "e" : (Scene.local && Scene.local.zone ? (Scene.local.zone.state === "loud" ? "q" : "e") : null), x: Scene.lucia ? Scene.lucia.x : 0, card: !!UI.cardB }));
   const press = async (k) => { await page.keyboard.press(k); await page.waitForTimeout(50); };
   const left = (s) => s.mode === "summary" ? scene !== "sum" : s.id !== scene;
 
@@ -56,6 +57,8 @@ export async function explore(browser, base, scene, { seed = 1, maxSweeps = 14, 
       await page.keyboard.up(" ");
       if (s.choice) { await press(String(1 + rand(s.choice))); continue; }
       if ((s.dlg || s.gap) && !s.auto) { await press("e"); continue; }
+      // the game is waiting for the player with nothing to read (a hint like "E · Cerrar los ojos"): try every key
+      if (s.waiting && !s.dlg && !s.gap && !s.card) { await press(["e", "h", "q", "Enter"][rand(4)]); continue; }
       if (s.dlg || s.gap || s.card || s.busy) { await page.waitForTimeout(80); continue; }
       return s;
     }
@@ -68,7 +71,12 @@ export async function explore(browser, base, scene, { seed = 1, maxSweeps = 14, 
       let s = await st();
       if (left(s)) return;
       if (s.busy || s.dlg || s.choice || s.gap || s.breath || s.card) { await page.keyboard.up(k); await settle(); continue; }
-      if (s.prompt && !seen.has(s.prompt)) { await page.keyboard.up(k); seen.add(s.prompt); await press("e"); await settle(); continue; }
+      // use whatever the on-screen prompt asks for (E on hotspots; Q then E on a Noise zone)
+      if (s.prompt && !seen.has(s.prompt)) {
+        await page.keyboard.up(k); seen.add(s.prompt); await press(s.promptKey || "e"); await settle();
+        const s2 = await st(); if (s2.prompt === s.prompt && s2.promptKey && s2.promptKey !== s.promptKey) { await press(s2.promptKey); await settle(); }
+        continue;
+      }
       if ((dir < 0 && s.x <= 25) || (dir > 0 && s.x >= 941)) { await page.keyboard.up(k); return; }
       await page.keyboard.down(k); await page.waitForTimeout(60);
     }
