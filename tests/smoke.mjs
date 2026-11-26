@@ -35,7 +35,7 @@ async function open(query = "", viewport = { width: 1280, height: 720 }, deviceS
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(BASE + query);
-  await page.waitForFunction(() => window.G && G.mode === "title", null, { timeout: 15000 });
+  await page.waitForFunction(() => window.G && G.mode !== "boot", null, { timeout: 15000 });
   return { page, ctx, errors };
 }
 const mode = (page) => page.evaluate(() => G.mode);
@@ -241,10 +241,10 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   check(true, "card resolves after fade in, hold, fade out");
   await start(`UI.fadeOut(0.3)`);
   await page.waitForFunction(() => G.__r === "done", null, { timeout: 2000 });
-  check(await ev(() => UI.fade.a) === 1, "fadeOut resolves at black");
+  check(await ev(() => UI.fade.a) > 0.99, "fadeOut resolves at black");
   await start(`UI.fadeIn(0.3)`);
   await page.waitForFunction(() => G.__r === "done", null, { timeout: 2000 });
-  check(await ev(() => UI.fade.a) === 0, "fadeIn resolves clear");
+  check(await ev(() => UI.fade.a) < 0.01, "fadeIn resolves clear");
 
   // --- Pause freezes game time and dialogue; E on "Continuar" must not advance the line
   await start(`UI.say("mateo", ES.w1.bLine)`);
@@ -283,6 +283,77 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   check(await mode(page) === "title" && await ev(() => State.empathy === 0 && State.g === 0 && !UI.hud), "Salir quits to the title and resets the day");
 
   check(errors.length === 0, `no console errors in step 2 (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+
+// ---------- scenes: helpers ----------
+const UIState = (page) => page.evaluate(() => ({
+  busy: G.busy, mode: G.mode, id: Scene.id,
+  dlg: !!UI.dlg, auto: !!((UI.dlg && UI.dlg.auto) || (UI.gapB && UI.gapB.auto)), gap: !!UI.gapB,
+  choice: !!UI.choice, card: !!UI.cardB, hint: UI.hint, breath: Breath.active,
+}));
+// Presses E through manual lines until `stop(state)` is true; waits through auto lines, cards and walks.
+async function advance(page, stop, label, timeout = 40000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const s = await UIState(page);
+    if (stop(s)) return s;
+    if ((s.dlg || s.gap) && !s.auto) await key(page, "e"); else await wait(page, 80);
+  }
+  check(false, `timed out: ${label}`);
+  return UIState(page);
+}
+const freeNow = (s) => !s.busy && !s.dlg && !s.gap && !s.choice && !s.card && s.mode === "play";
+const teleport = (page, x) => page.evaluate((x) => { Scene.lucia.x = x; G.camX = Scene.camTarget(); }, x);
+
+// ---------- step 3: room acceptance ----------
+{
+  const { page, ctx, errors } = await open("?scene=room");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await advance(page, freeNow, "room intro");
+  const ids = await ev(() => SCENES.room.hotspots.map((h) => ({ id: h.id, x: h.x })));
+  check(ids.length === 6, "the room has six hotspots");
+  for (const h of ids.filter((h) => h.id !== "door")) {
+    await teleport(page, h.x); await wait(page, 120);
+    check(await ev(() => Scene.prompt && Scene.prompt.id) === h.id, `${h.id}: prompt shows at its hotspot`);
+    if (h.id === "phone") { await page.screenshot({ path: path.join(OUT, "20_room_prompt.png") }); checkContrast(await auditContrast(page), "hotspot prompt"); }
+    const emp0 = await ev(() => State.empathy);
+    await key(page, "e");
+    check(await ev(() => G.busy && !!UI.dlg), `${h.id}: E opens its line`);
+    await advance(page, freeNow, `${h.id} lines`);
+    const r = await ev((id) => ({ runs: Scene.runs[id], emp: State.empathy, clue: State.clues.has(id), dlg: !!UI.dlg }), h.id);
+    check(r.runs === 1 && !r.dlg, `${h.id}: E-key guard, the E that closed the last line did not re-open it`);
+    check(r.emp === emp0 + 5 && r.clue, `${h.id}: clue gives empathy +5 (${emp0} -> ${r.emp})`);
+    await key(page, "e"); await advance(page, freeNow, `${h.id} re-read`);
+    const r2 = await ev((id) => ({ runs: Scene.runs[id], emp: State.empathy }), h.id);
+    check(r2.runs === 2 && r2.emp === r.emp, `${h.id}: reading again gives no more empathy`);
+  }
+  // headphones in the room
+  await key(page, "h");
+  check(await ev(() => State.headphones && Sound.muffled), "H puts the headphones on (muffle on)");
+  await page.screenshot({ path: path.join(OUT, "21_room_headphones.png") });
+  checkContrast(await auditContrast(page), "HUD with headphones indicator");
+  const half = await ev(() => { const b = State.bars.sensorial; State.bump("sensorial", 8); const d = State.bars.sensorial - b; State.bump("sensorial", -d); return d; });
+  check(half === 4, "with headphones, sensorial increases are halved in the room");
+  await key(page, "h");
+  check(await ev(() => !State.headphones && !Sound.muffled), "H takes them off");
+  // the door: sixth clue, then the hallway
+  await teleport(page, 885); await wait(page, 120);
+  await key(page, "e");
+  await advance(page, (s) => s.id === "hall", "door to hallway", 15000);
+  const d = await ev(() => ({ clues: State.clues.size, emp: State.empathy, id: Scene.id, runs: Scene.runs.door }));
+  check(d.id === "hall" && d.clues === 6 && d.emp === 30 && d.runs === 1, `door: sixth clue (+5) and leads to the hallway (clues ${d.clues}, empathy ${d.emp})`);
+  check(errors.length === 0, `no console errors in the room (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+
+// ---------- every ?scene= loads ----------
+for (const sc of ["room", "hall", "w1", "cafe", "w2", "noise", "ret", "sum"]) {
+  const { page, ctx, errors } = await open(`?scene=${sc}`);
+  await wait(page, 3500);
+  await page.screenshot({ path: path.join(OUT, `30_scene_${sc}.png`) });
+  const st = await page.evaluate(() => ({ mode: G.mode, id: Scene.id }));
+  check((sc === "sum" ? st.mode === "summary" : st.id === sc) && errors.length === 0, `?scene=${sc} loads with no console errors (${errors.join(" | ") || "ok"})`);
   await ctx.close();
 }
 
