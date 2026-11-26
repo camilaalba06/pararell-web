@@ -531,6 +531,37 @@ async function hallRun(choice) {
   await ctx.close();
 }
 
+// ---------- step 8: pressure visuals, reduced effects, synth audio ----------
+for (const reduce of [false, true]) {
+  const { page, ctx, errors } = await open(`?scene=w2&fast=1${reduce ? "&reduce=1" : ""}`);
+  await wait(page, 1500);
+  await page.evaluate(() => State.setGeneral(100));
+  await page.waitForFunction(() => FX.p > 0.85, null, { timeout: 10000 }).catch(() => {});
+  const f = await page.evaluate(() => ({ filter: FX.filter(), p: FX.p, dust: FX.parts.filter((q) => q.kind === "dust").length, glow: FX.hairGlow() }));
+  await page.screenshot({ path: path.join(OUT, `80_pressure_${reduce ? "reduced" : "full"}.png`) });
+  if (reduce) check(f.filter === "" && f.dust <= 14, `reduced effects: no world filter at peak pressure, calmer particles (${f.dust} motes)`);
+  else check(/saturate\(1\.4/.test(f.filter) && /contrast/.test(f.filter) && !/grayscale/.test(f.filter), `peak pressure raises saturation and contrast, never grayscale (${f.filter})`);
+  check(f.glow > 0.6, `Lucía's hair glows at high pressure (${f.glow.toFixed(2)})`);
+  checkContrast(await auditContrast(page), `w2 at peak pressure${reduce ? " (reduced)" : ""}`);
+  check(errors.length === 0, `no console errors (pressure${reduce ? ", reduced" : ""})`);
+  await ctx.close();
+}
+{
+  const { page, ctx, errors } = await open("?fast=1");
+  check(await page.evaluate(() => Sound.ctx === null), "no audio context before the first gesture");
+  await key(page, "Enter");
+  await page.waitForFunction(() => Scene.id === "room", null, { timeout: 8000 });
+  await wait(page, 500);
+  const a = await page.evaluate(() => ({ ok: !!Sound.ctx, state: Sound.ctx && Sound.ctx.state, mood: Sound.cur && Sound.cur.mood }));
+  check(a.ok && a.mood === "room", `synth audio starts after the first key and plays the room mood (${a.state}, ${a.mood})`);
+  await page.evaluate(() => setHeadphones(true));
+  check(await page.evaluate(() => Sound.lp.frequency.value < 20000 || Sound.muffled), "headphones engage the low-pass");
+  await page.evaluate(() => { Sound.sfx("chime"); Sound.sfx("whoosh"); Sound.sfx("chord"); Sound.music("noise"); Sound.music("resolve"); });
+  await wait(page, 600);
+  check(errors.length === 0, `no console errors from the synth (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+
 // Windows 125 % display: world pixels must stay an integer number of device pixels
 {
   const { page, ctx, errors } = await open("?reduce=1", { width: 1280, height: 720 }, 1.25);

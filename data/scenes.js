@@ -8,13 +8,13 @@
     { id: "valeria", key: "n01_habla", x: 100 },
     { id: "mateo", key: "n01_asume", x: 172 },
     { id: "julian", key: "n01_distraido", x: 246 },
-    { id: "curiosa", key: "n02_curiosa", x: 470 },
+    { id: "curiosa", key: "n02_curiosa", x: 470 },                  // apart from the group, facing right
     { id: "prof", key: "n02_profesor", x: 830, face: -1 },
-    { id: "bg1", key: "n01_calmo", x: 340, face: -1 },
-    { id: "bg2", key: "n02_comun", x: 385 },
-    { id: "bg3", key: "n01_calmo", x: 560, hue: 14 },
-    { id: "bg4", key: "n02_comun", x: 650, hue: -14, face: -1 },
-    { id: "bg5", key: "n01_calmo", x: 720, hue: -10, face: -1 },
+    // background students, spaced so nobody stands on top of Lucía at her spots (groupSpot 318, askSpot 535, spawn 930)
+    { id: "bg1", key: "n01_calmo", x: 400, face: -1 },
+    { id: "bg2", key: "n02_comun", x: 612 },
+    { id: "bg3", key: "n01_calmo", x: 676, hue: 14, face: -1 },
+    { id: "bg4", key: "n02_comun", x: 742, hue: -14 },
   ];
   window.SCENES = {
     room: {
@@ -46,7 +46,7 @@
     },
     w1: {
       bg: "work", set: "work", floor: 305, spawn: 930, face: -1, music: "workshop", light: "morning",
-      momentAAt: 400, groupSpot: 318,
+      momentAAt: 400, groupSpot: 318, askSpot: 535,
       hotspots: [
         { id: "board", x: 583, w: 200, py: 92, label: "w1.boardTitle" },
         { id: "exit", x: 940, w: 40, py: 150, label: "w1.exit", enabled: false },

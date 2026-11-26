@@ -4,6 +4,9 @@
 // in world units (572 x 322) scaled by UI.S, so text stays crisp.
 
 const FONT = '"Pixelify Sans","Courier New",monospace';
+// Pixelify Sans turns "fl" / "fi" into a ligature that reads as an "A" ("flechas" -> "Aechas").
+// A zero-width non-joiner between the letters keeps them apart; applied only when drawing/measuring.
+const noLig = (t) => t.replace(/f(?=[fil])/g, "f‌");
 const COL = {
   ink: "#FBF1DE", cream: "#F3E0BF", blue: "#7DB8FF", paleBlue: "#CFE8FF", teal: "#A6C8CA", sand: "#E6C79B",
   night: "14,17,38", panel: "30,24,22", select: "38,88,196", border: "#CFA67A",
@@ -182,6 +185,7 @@ const UI = {
   text(t, x, y, o = {}) {
     const u = this.u;
     if (this.audit) {
+      if (o.occluded) return;
       const w = this.measure(t, o.size || 8, o), al = o.align || "left";
       this.audit.push({ t, x: al === "center" ? x - w / 2 : al === "right" ? x - w : x, y, w, h: (o.size || 8) * 1.15, color: o.color || COL.ink, alpha: (o.alpha ?? 1) * u.globalAlpha, bg: o.outline || null });
       return;
@@ -190,10 +194,10 @@ const UI = {
     u.font = this.font(o.size || 8, o); u.fillStyle = o.color || COL.ink; u.textAlign = o.align || "left";
     u.globalAlpha = ga * (o.alpha ?? 1);
     // o.outline: a dark halo so text floating over busy art keeps its contrast (The Noise)
-    if (o.outline) { u.strokeStyle = o.outline; u.lineWidth = o.outlineW || 2.2; u.lineJoin = "round"; u.strokeText(t, x, y); }
-    u.fillText(t, x, y); u.globalAlpha = ga;
+    if (o.outline) { u.strokeStyle = o.outline; u.lineWidth = o.outlineW || 2.2; u.lineJoin = "round"; u.strokeText(noLig(t), x, y); }
+    u.fillText(noLig(t), x, y); u.globalAlpha = ga;
   },
-  measure(t, size, o = {}) { this.u.font = this.font(size, o); return this.u.measureText(t).width; },
+  measure(t, size, o = {}) { this.u.font = this.font(size, o); return this.u.measureText(noLig(t)).width; },
   wrap(t, maxW, size, o = {}) {
     const words = t.split(" "), lines = []; let cur = "";
     for (const w of words) {
@@ -325,20 +329,29 @@ const UI = {
   },
 
   drawBubbles(camX) {
-    for (const b of this.bubbles) {
+    // Crowd chatter overlaps on purpose ("se superponen y no se leen completos"). A bubble covered by a
+    // later one is marked as occluded so the contrast audit only judges text that is actually visible.
+    const rects = this.bubbles.map((b) => this.bubbleRect(b.x - camX, b.y, b.text, 110, false));
+    const hit = (p, q) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+    this.bubbles.forEach((b, i) => {
       const a = b.t < 0.15 ? b.t / 0.15 : b.t > b.life - 0.3 ? Math.max(0, (b.life - b.t) / 0.3) : 1;
+      const covered = rects.slice(i + 1).some((r) => hit(rects[i], r));
       this.u.globalAlpha = a;
-      this.speechBubble(b.x - camX, b.y, b.text, b.text.length, 110, false);
+      this.speechBubble(b.x - camX, b.y, b.text, b.text.length, 110, false, undefined, covered);
       this.u.globalAlpha = 1;
-    }
+    });
   },
-  // Bubble with its tail pointing at (sx, sy) in screen space; returns its top y.
-  speechBubble(sx, sy, text, shown, maxW, inner, bottomOverride) {
-    const u = this.u, size = 7.5, lh = 9, o = { italic: inner };
+  bubbleRect(sx, sy, text, maxW, inner, bottomOverride) {
+    const size = 7.5, lh = 9, o = { italic: inner };
     const lines = this.wrap(text, maxW, size, o);
     const w = Math.max(...lines.map((l) => this.measure(l, size, o))) + 12, h = lines.length * lh + 7;
     const bottom = bottomOverride ?? sy - 6;
-    const bx = clamp(sx - w / 2, 4, VW - w - 4), by = clamp(bottom - h, 4, VH - h - 4);
+    return { x: clamp(sx - w / 2, 4, VW - w - 4), y: clamp(bottom - h, 4, VH - h - 4), w, h, lines };
+  },
+  // Bubble with its tail pointing at (sx, sy) in screen space; returns its top y.
+  speechBubble(sx, sy, text, shown, maxW, inner, bottomOverride, covered = false) {
+    const u = this.u, size = 7.5, lh = 9;
+    const { x: bx, y: by, w, h, lines } = this.bubbleRect(sx, sy, text, maxW, inner, bottomOverride);
     u.fillStyle = inner ? `rgba(${COL.innerBg},.95)` : `rgba(${COL.bubbleBg},.97)`;
     this.rr(bx, by, w, h, 4); u.fill();
     if (inner) { u.strokeStyle = COL.innerBorder; u.lineWidth = 0.8; u.stroke(); }
@@ -349,7 +362,7 @@ const UI = {
     } else if (bottomOverride === undefined) {
       u.beginPath(); u.moveTo(tx - 3, by + h); u.lineTo(tx, by + h + 4); u.lineTo(tx + 3, by + h); u.fill();
     }
-    this.typeLines(lines, shown, bx + 6, by + 4, lh, { size, italic: inner, color: inner ? COL.paleBlue : COL.bubbleInk });
+    this.typeLines(lines, shown, bx + 6, by + 4, lh, { size, italic: inner, color: inner ? COL.paleBlue : COL.bubbleInk, occluded: covered });
     return by;
   },
   drawGap(camX) {

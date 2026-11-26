@@ -125,13 +125,13 @@ const SCRIPTS = {
       // Momento A
       const a = await S.choose(W.aChoice);
       if (a === 0) {
-        await S.moveTo("lucia", 300); Scene.lucia.face = -1;
+        await S.moveTo("lucia", Scene.def.groupSpot); Scene.lucia.face = -1;
         for (const line of W.aJoin) await S.say("valeria", line);
         await S.gap(W.aJoinInner, W.aJoinOuter);
         await S.say("valeria", W.aJoinAfter);
         S.bump(TB().aJoin);
       } else if (a === 1) {
-        await S.moveTo("lucia", 420); Scene.lucia.face = 1;
+        await S.moveTo("lucia", Scene.def.askSpot); Scene.lucia.face = -1;
         await S.say("lucia", W.aAsk);
         await S.say("curiosa", W.aAnswer);
         await S.say("lucia", W.aThanks);
@@ -230,7 +230,7 @@ const SCRIPTS = {
       if (dso > 0) { State.bump("social", dso); loc.rso += dso; }
       loc.chat = (loc.chat || 0) - dt;
       if (loc.chat <= 0) {
-        const ids = ["valeria", "mateo", "julian", "bg1", "bg2", "bg3", "bg4", "bg5"];
+        const ids = ["valeria", "mateo", "julian", "bg1", "bg2", "bg3", "bg4"];
         const lines = ES.w2.noise.filter((l) => l !== ES.noise.open);
         S.bubble(ids[Math.floor(rnd(0, ids.length))], lines[Math.floor(rnd(0, lines.length))], 2.2);
         loc.chat = Math.max(0.35, 1.2 - Scene.t * 0.06);
