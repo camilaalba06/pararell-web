@@ -24,7 +24,9 @@ window.TUNING = {
     roomClue: 5, hallBoard: 4, miss: 8, worked: 10, observeA: 3, breathDone: 4,
   },
   timing: {
-    walk: 60,                     // Lucía px/s
+    walk: 120,                    // Lucía px/s (also the default speed of scripted walks)
+    run: 190,                     // px/s while Shift is held
+    walkFps: 12, runFps: 16,      // walk-cycle frames per second at each speed
     hallWaitSeconds: 2.5,         // "pasan varios segundos hasta que alguien la ve"
     musicBoardSeconds: 4,
     nodDelay: 4,                  // seconds between nodding and Mateo noticing the palette

@@ -17,17 +17,18 @@ class Actor {
       this.target = x; this.speed = speed; this.res = res;
     });
   }
-  // Player-driven step (dir = -1, 0, 1)
-  step(dir, dt, min, max) {
-    if (dir) { this.face = dir; this.x = clamp(this.x + dir * TUNING.timing.walk * dt, min, max); }
-    this.moving = dir !== 0;
+  // Player-driven step (dir = -1, 0, 1); run = Shift held
+  step(dir, dt, min, max, run = false) {
+    const T = TUNING.timing;
+    if (dir) { this.face = dir; this.x = clamp(this.x + dir * (run ? T.run : T.walk) * dt, min, max); }
+    this.moving = dir !== 0; this.running = run && dir !== 0;
   }
   update(dt) {
     this.t += dt;
     if (this.target != null) {
       const d = this.target - this.x, s = this.speed * dt;
       if (Math.abs(d) <= s) {
-        this.x = this.target; this.target = null; this.moving = false;
+        this.x = this.target; this.target = null; this.moving = false; this.running = false;
         const r = this.res; this.res = null; if (r) r();
       } else { this.x += Math.sign(d) * s; this.face = Math.sign(d); this.moving = true; }
     }
@@ -49,7 +50,8 @@ class Actor {
       bob = Math.round(Math.sin(this.t * 1.6) * 3) + 10;       // floating
     } else if (this.isLucia && this.moving) {
       name = "lucia_walk_sheet"; w = m[name].fw; h = m[name].h;
-      const f = Math.floor(this.walkT * 8) % m[name].frames; sx = f * w; bob = f % 2;   // 1 px bob (art limitation)
+      const fps = this.running || (this.target != null && this.speed > 150) ? TUNING.timing.runFps : TUNING.timing.walkFps;
+      const f = Math.floor(this.walkT * fps) % m[name].frames; sx = f * w; bob = f % 2;   // 1 px bob (art limitation)
     } else {
       name = this.isLucia ? "lucia_stand" : this.key; w = m[name].w; h = m[name].h;
     }

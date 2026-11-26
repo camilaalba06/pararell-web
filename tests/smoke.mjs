@@ -160,7 +160,10 @@ if (want("step1")) {
   const x0 = await page.evaluate(() => Scene.lucia.x);
   await page.keyboard.down("d"); await wait(page, 1000); await page.keyboard.up("d");
   const x1 = await page.evaluate(() => Scene.lucia.x);
-  check(x1 - x0 > 45 && x1 - x0 < 75, `D moves Lucía at ~60 px/s (moved ${Math.round(x1 - x0)} px)`);
+  check(x1 - x0 > 100 && x1 - x0 < 140, `D moves Lucía at ~120 px/s (moved ${Math.round(x1 - x0)} px)`);
+  await page.keyboard.down("Shift"); await page.keyboard.down("a"); await wait(page, 700); await page.keyboard.up("a"); await page.keyboard.up("Shift");
+  const x2 = await page.evaluate(() => Scene.lucia.x);
+  check((x1 - x2) / 0.7 > 165 && (x1 - x2) / 0.7 < 215, `Shift + A runs at ~190 px/s (${Math.round((x1 - x2) / 0.7)} px/s)`);
   await page.screenshot({ path: path.join(OUT, "03_play.png") });
   await key(page, "Escape");
   check(await mode(page) === "pause", "Esc in play opens the pause menu");

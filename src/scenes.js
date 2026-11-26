@@ -101,7 +101,7 @@ const Scene = {
       Input.consume(); setHeadphones(!State.headphones);
     }
     const dir = free ? (Input.isDown("d", "arrowright") ? 1 : 0) - (Input.isDown("a", "arrowleft") ? 1 : 0) : 0;
-    if (L.target == null) L.step(dir, dt, 24, WORLD_W - 24);
+    if (L.target == null) L.step(dir, dt, 24, WORLD_W - 24, Input.isDown("shift"));
     L.update(dt);
     for (const n of Object.values(this.npcs)) n.update(dt);
     if (this.waiter && !UI.blocking() && this.waiter.test()) { const w = this.waiter; this.waiter = null; UI.hint = null; w.res(); }

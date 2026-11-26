@@ -22,6 +22,7 @@ window.ES = {
     controlsTitle: "Controles",
     controlsList: [
       ["Moverse", "A / D o flechas"],
+      ["Correr", "Mantener Shift"],
       ["Interactuar", "E"],
       ["Audífonos", "H"],
       ["Pausa", "Esc"],
