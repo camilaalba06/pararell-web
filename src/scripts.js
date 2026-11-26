@@ -57,6 +57,7 @@ const SCRIPTS = {
     },
     update(dt, free) {
       const L = Scene.lucia, d = Scene.def, loc = Scene.local;
+      if (UI.cardB || UI.fade.a > 0.5) return;           // nothing starts while the time card is up
       // three students talk at once; their bubbles overlap and never read complete
       if (!loc.blockDone) {
         loc.chat = (loc.chat || 0) - dt;
@@ -222,7 +223,8 @@ const SCRIPTS = {
     },
     update(dt, free) {
       const loc = Scene.local, R = TB().w2Rise;
-      if (loc.op3) return;
+      if (loc.op3 || UI.cardB || UI.fade.a > 0.5) return;   // the afternoon starts once the card is gone
+      loc.t = (loc.t || 0) + dt;
       // Beat 1: automatic accumulation, the room gets louder by itself
       loc.rs = loc.rs || 0; loc.rso = loc.rso || 0;
       const ds = Math.min(R.sensorial.perSec * dt, R.sensorial.max - loc.rs), dso = Math.min(R.social.perSec * dt, R.social.max - loc.rso);
@@ -235,7 +237,7 @@ const SCRIPTS = {
         S.bubble(ids[Math.floor(rnd(0, ids.length))], lines[Math.floor(rnd(0, lines.length))], 2.2);
         loc.chat = Math.max(0.35, 1.2 - Scene.t * 0.06);
       }
-      if (free && Scene.t > Scene.def.op3After) { loc.op3 = true; Scene.run(SCRIPTS.w2.op3); }
+      if (free && loc.t > Scene.def.op3After) { loc.op3 = true; Scene.run(SCRIPTS.w2.op3); }
     },
     async op3(S) {
       const W = ES.w2, L = Scene.lucia;

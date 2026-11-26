@@ -291,7 +291,7 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
 const UIState = (page) => page.evaluate(() => ({
   busy: G.busy, mode: G.mode, id: Scene.id,
   dlg: !!UI.dlg, auto: !!((UI.dlg && UI.dlg.auto) || (UI.gapB && UI.gapB.auto)), gap: !!UI.gapB,
-  choice: !!UI.choice, card: !!UI.cardB, hint: UI.hint, breath: Breath.active,
+  choice: !!UI.choice, card: !!UI.cardB, hint: UI.hint, breath: Breath.active, frozen: Scene.frozen,
 }));
 // Presses E through manual lines until `stop(state)` is true; waits through auto lines, cards and walks.
 async function advance(page, stop, label, timeout = 40000) {
@@ -559,6 +559,87 @@ for (const reduce of [false, true]) {
   await page.evaluate(() => { Sound.sfx("chime"); Sound.sfx("whoosh"); Sound.sfx("chord"); Sound.music("noise"); Sound.music("resolve"); });
   await wait(page, 600);
   check(errors.length === 0, `no console errors from the synth (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+
+// ---------- step 9: playtest paths ----------
+// Momento A "Esperar y observar" + Momento B "Preguntar directamente"; E guard on the whiteboard and exit
+{
+  const { page, ctx, errors } = await open("?scene=w1&fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await advance(page, freeNow, "professor");
+  // the whiteboard guide can be read before Momento A (it is there for everyone)
+  await teleport(page, 583); await wait(page, 100);
+  await key(page, "e"); await advance(page, freeNow, "board");
+  check(await ev(() => Scene.runs.board === 1 && State.worked === 1), "whiteboard read: worked +1, E guard held (runs 1)");
+  await holdUntil(page, "a", () => !!UI.choice, "Momento A");
+  const e0 = await ev(() => State.empathy);
+  await key(page, "3");
+  await advance(page, (s) => s.choice, "Momento B");
+  check(await ev(() => State.flags.waited) && await ev(() => State.empathy) === e0 + 3, "observing in A: flag set, empathy +3, no bar raised");
+  await key(page, "1");
+  await advance(page, (s) => s.frozen, "until OP1 starts");
+  check(await ev(() => State.raised.cognitiva) === 24, `asking Mateo after not asking in A: cognitiva 10 + 6 + 8 (${await ev(() => State.raised.cognitiva)})`);
+  check((await shown(page, "w1", "gap")).length === 0, "no gap when she observes and asks");
+  await page.waitForFunction(() => State.misses === 2 && !G.busy, null, { timeout: 40000 }).catch(() => {});
+  await teleport(page, 940); await wait(page, 100);
+  await key(page, "e");
+  await advance(page, (s) => s.id === "cafe", "exit to cafeteria");
+  check(await ev(() => Scene.id === "cafe"), "workshop exit leads to the cafeteria");
+  check(errors.length === 0, `no console errors (observe/ask path) (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+// Breathing without following the rhythm: no failure, less relief, "Otra vez. Sin prisa."
+{
+  const { page, ctx, errors } = await open("?scene=cafe&fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await page.evaluate(() => { State.bump("sensorial", 30); State.bump("social", 20); });
+  await advance(page, (s) => !!s.hint, "headphones prompt");
+  await key(page, "h");
+  const msgs = new Set();
+  for (let i = 0; i < 400; i++) { const b = await ev(() => ({ a: Breath.active, m: Breath.msgT > 0 ? Breath.msg : null })); if (b.m) msgs.add(b.m); if (!b.a) break; await wait(page, 40); }
+  const r = await ev(() => ({ accs: Breath.accs, s: State.bars.sensorial, retry: ES.ui.breathRetry }));
+  check(r.accs.length === 3 && r.accs.every((a) => a <= 0.55) && msgs.has(r.retry), `never holding Space: three cycles, low accuracy, "${r.retry}" shown`);
+  check(r.s > 0 && r.s < 30, `still some relief, no failure (sensorial ${r.s.toFixed(1)} from 30)`);
+  await advance(page, (s) => freeNow(s), "after breathing");
+  check(await ev(() => Scene.hotspot("exit").enabled) && (await shown(page, "cafe", "gap")).length === 0, "cafeteria continues, no gap");
+  check(errors.length === 0, `no console errors (breathing) (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+// Hallway hotspots: E guard and empathy once
+{
+  const { page, ctx, errors } = await open("?scene=hall&fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await advance(page, freeNow, "hall intro");
+  await holdUntil(page, "d", () => !!UI.choice, "block"); await key(page, "1"); await advance(page, freeNow, "block");
+  await holdUntil(page, "d", () => !!UI.choice || !!UI.dlg, "light"); await advance(page, (s) => s.choice, "light choice"); await key(page, "1"); await advance(page, freeNow, "light");
+  for (const [id, x] of [["design", 640], ["flyers", 792]]) {
+    const e0 = await ev(() => State.empathy);
+    await teleport(page, x); await wait(page, 100); await key(page, "e"); await advance(page, freeNow, id);
+    await key(page, "e"); await advance(page, freeNow, id + " again");
+    const r = await ev((id) => ({ runs: Scene.runs[id], emp: State.empathy }), id);
+    check(r.runs === 2 && r.emp === e0 + 4, `${id}: E guard holds, empathy +4 once (${e0} -> ${r.emp})`);
+  }
+  check(errors.length === 0, `no console errors (hall hotspots) (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+// Quit in the middle of a scene and start a new day
+{
+  const { page, ctx, errors } = await open("?scene=w1&fast=1");
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  await advance(page, freeNow, "professor");
+  await holdUntil(page, "a", () => !!UI.choice, "Momento A");
+  await key(page, "Escape"); await key(page, "ArrowDown"); await key(page, "ArrowDown"); await key(page, "ArrowDown"); await key(page, "Enter");
+  check(await ev(() => G.pauseConfirm), "pause during a choice, Salir al menú asks to confirm");
+  await key(page, "ArrowUp"); await key(page, "Enter");
+  check(await mode(page) === "title", "quit mid-scene returns to the title");
+  await key(page, "Enter");
+  await advance(page, (s) => s.id === "room" && freeNow(s), "new day", 15000);
+  const st = await ev(() => ({ g: State.g, e: State.empathy, misses: State.misses, choice: !!UI.choice, x: Scene.lucia.x }));
+  check(st.g === 0 && st.e === 0 && st.misses === 0 && !st.choice && st.x === 90, "a new day starts clean in the room (old script stopped)");
+  await wait(page, 1500);
+  check(await ev(() => Scene.id === "room" && !UI.choice), "nothing from the old workshop script leaks into the new day");
+  check(errors.length === 0, `no console errors (quit and restart) (${errors.join(" | ") || "none"})`);
   await ctx.close();
 }
 

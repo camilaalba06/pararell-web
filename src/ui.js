@@ -275,7 +275,7 @@ const UI = {
 
   drawHUD() {
     const u = this.u, x = 6, y = 6, w = 104, bw = 92, E = ES.ui;
-    this.panel(x, y, w, State.headphones ? 54 : 44, 0.8);
+    this.panel(x, y, w, State.headphones && !(Scene.def && Scene.def.inner) ? 54 : 44, 0.8);
     // Empatía: only goes up, pulses with no text (design rule 6)
     this.text(E.empathy, x + 6, y + 3, { size: 7, color: COL.paleBlue });
     this.meter(x + 6, y + 14, bw, 5, State.empathy / 100, COL.blue);
@@ -286,7 +286,7 @@ const UI = {
     this.text(E.lucia, x + 6, y + 24, { size: 7, color: COL.cream });
     const g = State.g / 100, col = g < 0.5 ? mix("#8BA58A", "#E6C79B", g * 2) : mix("#E6C79B", "#C46A5E", (g - 0.5) * 2);
     this.meter(x + 6, y + 35, bw, 5, g, col);
-    if (State.headphones) this.text("♪ " + E.headphones, x + 6, y + 44, { size: 7, color: COL.teal });
+    if (State.headphones && !(Scene.def && Scene.def.inner)) this.text("♪ " + E.headphones, x + 6, y + 44, { size: 7, color: COL.teal });
   },
   meter(x, y, w, h, frac, color) {
     const u = this.u;

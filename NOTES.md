@@ -2,14 +2,12 @@
 
 ## Open problems
 
-### 1. Contrast audit fails on chatter bubbles in the afternoon workshop (w2)
-- Test: `text contrast >= 4.5:1 on w2 at peak pressure` (full and reduced).
-- Symptom: some crowd-chatter lines measure ~1.2 to 1.4:1.
-- Tried: (a) skipping text that a later bubble covers. Still fails, so something else draws over
-  or behind those lines. Not yet found.
-- These lines are meant to overlap and be partly unreadable (Guion, Beat 1), but every line that is
-  meant to be read passes.
-- Status: investigating at the end of the run.
+None open. All 167 checks in `tests/smoke.mjs` pass.
+
+### Fixed during the run
+- Contrast audit failed on afternoon chatter (failed twice, parked here, then fixed): the chatter
+  and the rising bars started underneath the "Tarde" time card. Now the afternoon (and the
+  hallway crowd) only start once the card is gone, and OP3's 14 s count from that moment.
 
 ## Decisions made without asking (please review)
 - Room: the door counts as the sixth clue (Guion: "Seis puntos de interacción… cada pista leída").
@@ -17,6 +15,7 @@
 - Phone: the group chat is shown as normal dialogue lines (Valeria, Mateo), not a phone overlay.
 - Missed opportunities: NPC lines are floating bubbles and Lucía's inner lines close on their own
   (`TUNING.ui.autoBase` + length / `autoCps` seconds). No key advances them.
+- The headphones indicator is hidden in The Noise (headphones do not apply inside).
 - Headphones (H) work whenever no dialogue or choice is on screen, except during the missed
   opportunities and in The Noise. They stay on across scenes until taken off.
 - Workshop layout changed from the CLAUDE.md table so nobody stands on Lucía: background students at
