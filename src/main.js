@@ -1,56 +1,21 @@
 "use strict";
-// Boot, game loop and top-level screen flow.
+// Boot, game loop and top-level screen flow (title, options, play, pause).
 
 const G = {
-  mode: "boot",          // boot | title | options | play
-  optionsFrom: "title",  // where Options returns to (the pause menu will use it in step 2)
-  t: 0,                  // seconds since boot
+  mode: "boot",          // boot | title | options | starting | play | pause
+  optionsFrom: "title",  // where Options returns to: "title" or "pause"
+  pauseConfirm: false,   // pause menu is showing "¿Salir al menú?"
+  busy: false,           // a scripted sequence owns the player (no movement, no triggers)
+  t: 0,                  // real seconds since boot (title animation)
   camX: 0,
   fontsOk: false,
-  // Temporary walk-around used to verify loader, input, sprites and camera until the room scene exists (step 3).
-  sandbox: { x: 90, face: 1, walkT: 0, moving: false },
+  // Temporary walk-around until the room scene exists (step 3). `interacts` counts E presses that
+  // reached the world; the E-key guard test checks that the E closing a dialogue never lands here.
+  sandbox: { x: 90, face: 1, walkT: 0, moving: false, interacts: 0 },
 };
 window.G = G;
 
-// ---------- title / options ----------
-const Title = {
-  items() { return [ES.ui.start, ES.ui.options]; },
-  update() {
-    const n = this.items().length;
-    navMenu(n);
-    if (activated()) {
-      Input.consume();
-      if (UI.menu === 0) startGame();
-      else openOptions("title");
-    }
-  },
-};
-
-const Options = {
-  rows() {
-    const E = ES.ui, pct = (v) => Math.round(v * 100) + " %";
-    return [[E.reduce, Settings.reduce ? E.on : E.off], [E.subs, Settings.subs ? E.on : E.off],
-      [E.music, pct(Settings.vol.music)], [E.sfx, pct(Settings.vol.sfx)], [E.back]];
-  },
-  change(i, dir) {
-    if (i === 0) Settings.reduce = !Settings.reduce;
-    else if (i === 1) Settings.subs = !Settings.subs;
-    else if (i === 2) Settings.vol.music = clamp(Math.round((Settings.vol.music + dir * 0.1) * 10) / 10, 0, 1);
-    else if (i === 3) Settings.vol.sfx = clamp(Math.round((Settings.vol.sfx + dir * 0.1) * 10) / 10, 0, 1);
-  },
-  update() {
-    const n = this.rows().length;
-    navMenu(n);
-    if (Input.was("escape")) { Input.consume(); closeOptions(); return; }
-    const left = Input.was("arrowleft", "a"), right = Input.was("arrowright", "d");
-    if ((left || right) && UI.menu < 4) { this.change(UI.menu, right ? 1 : -1); Input.consume(); return; }
-    if (activated()) {
-      Input.consume();
-      if (UI.menu === 4) closeOptions(); else this.change(UI.menu, 1);
-    }
-  },
-};
-
+// ---------- menus ----------
 // Up/down keys and mouse hover move the selection.
 function navMenu(n) {
   if (Input.was("arrowup", "w")) UI.menu = (UI.menu + n - 1) % n;
@@ -62,25 +27,91 @@ function activated() {
   if (Input.click) { const k = UI.rowAt(Input.click); if (k < 0) return false; UI.menu = k; return true; }
   return Input.confirm();
 }
-function openOptions(from) { G.optionsFrom = from; G.mode = "options"; UI.menu = 0; }
-function closeOptions() { G.mode = G.optionsFrom; UI.menu = G.optionsFrom === "title" ? 1 : 0; }
 
-function startGame() {
-  G.mode = "starting";
-  UI.fadeTo(1, 2.5);
+const Title = {
+  items() { return [ES.ui.start, ES.ui.options]; },
+  update() {
+    navMenu(this.items().length);
+    if (!activated()) return;
+    Input.consume();
+    if (UI.menu === 0) startGame(); else openOptions("title");
+  },
+};
+
+const Options = {
+  rows() {
+    const E = ES.ui, pct = (v) => Math.round(v * 100) + " %";
+    return [[E.reduce, Settings.reduce ? E.on : E.off], [E.subs, Settings.subs ? E.on : E.off],
+      [E.music, pct(Settings.vol.music)], [E.sfx, pct(Settings.vol.sfx)], [E.back]];
+  },
+  change(i, dir) {
+    const step = (v) => clamp(Math.round((v + dir * 0.1) * 10) / 10, 0, 1);
+    if (i === 0) Settings.reduce = !Settings.reduce;
+    else if (i === 1) Settings.subs = !Settings.subs;
+    else if (i === 2) Settings.vol.music = step(Settings.vol.music);
+    else if (i === 3) Settings.vol.sfx = step(Settings.vol.sfx);
+  },
+  update() {
+    navMenu(this.rows().length);
+    if (Input.was("escape")) { Input.consume(); closeOptions(); return; }
+    const left = Input.was("arrowleft", "a"), right = Input.was("arrowright", "d");
+    if ((left || right) && UI.menu < 4) { this.change(UI.menu, right ? 1 : -1); Input.consume(); return; }
+    if (!activated()) return;
+    Input.consume();
+    if (UI.menu === 4) closeOptions(); else this.change(UI.menu, 1);
+  },
+};
+function openOptions(from) { G.optionsFrom = from; G.mode = "options"; UI.menu = 0; }
+function closeOptions() { G.mode = G.optionsFrom; UI.menu = 1; }   // Options is row 1 on both title and pause
+
+const Pause = {
+  open() { G.mode = "pause"; G.pauseConfirm = false; UI.menu = 0; Sound.pause(true); },
+  resume() { G.mode = "play"; Sound.pause(false); },
+  update() {
+    if (G.pauseConfirm) {
+      navMenu(2);
+      if (Input.was("escape")) { Input.consume(); G.pauseConfirm = false; UI.menu = 2; return; }
+      if (!activated()) return;
+      Input.consume();
+      if (UI.menu === 0) quitToTitle(); else { G.pauseConfirm = false; UI.menu = 2; }
+      return;
+    }
+    navMenu(3);
+    if (Input.was("escape")) { Input.consume(); this.resume(); return; }
+    if (!activated()) return;
+    Input.consume();
+    if (UI.menu === 0) this.resume();
+    else if (UI.menu === 1) openOptions("pause");
+    else { G.pauseConfirm = true; UI.menu = 1; }   // default to "Seguir jugando"
+  },
+};
+
+// ---------- flow ----------
+function startGame() { G.mode = "starting"; UI.fadeTo(1, 2.5); }
+
+async function beginPlay() {
+  State.reset(); Clock.reset(); UI.reset();
+  G.sandbox = { x: 90, face: 1, walkT: 0, moving: false, interacts: 0 };
+  G.camX = 0; G.mode = "play"; UI.hud = true;
+  G.busy = true;
+  await UI.fadeIn(2);   // MVP intro: fade from black for 2 s, then the player has control
+  G.busy = false;
 }
-function toTitle() {
+
+function quitToTitle() {
+  State.reset(); Clock.reset(); UI.reset(); Sound.pause(false);
+  G.busy = false; G.pauseConfirm = false;
   G.mode = "title"; UI.menu = 0; UI.fadeTo(0, 2.5);
 }
 
-// ---------- sandbox (temporary) ----------
+// ---------- sandbox (temporary, replaced by scenes in step 3) ----------
 const FLOOR_ROOM = 306, SPEED = 60;
 function updateSandbox(dt) {
-  const s = G.sandbox;
-  if (Input.was("escape")) { Input.consume(); toTitle(); return; }
-  const dir = (Input.isDown("d", "arrowright") ? 1 : 0) - (Input.isDown("a", "arrowleft") ? 1 : 0);
+  const s = G.sandbox, free = !G.busy && !UI.blocking();
+  const dir = free ? (Input.isDown("d", "arrowright") ? 1 : 0) - (Input.isDown("a", "arrowleft") ? 1 : 0) : 0;
   s.moving = dir !== 0;
   if (s.moving) { s.face = dir; s.x = clamp(s.x + dir * SPEED * dt, 30, WORLD_W - 30); s.walkT += dt; } else s.walkT = 0;
+  if (free && Input.was("e")) { Input.consume(); s.interacts++; }
   const target = clamp(s.x - VW / 2, 0, WORLD_W - VW);
   G.camX = lerp(G.camX, target, 1 - Math.exp(-dt * 4));
 }
@@ -100,17 +131,26 @@ function drawSandbox(ctx) {
   ctx.drawImage(img, srcX, 0, w, h, -Math.floor(w / 2), -h, w, h);
   ctx.restore();
 }
+// World point just above Lucía's head (for the gap and anchored choices).
+function luciaHead() { return { x: G.sandbox.x, y: FLOOR_ROOM - SPR.room.lucia_stand.h - 4 }; }
 
 // ---------- loop ----------
 function update(dt) {
   G.t += dt;
-  UI.update(dt);
-  if (G.mode === "title") Title.update();
-  else if (G.mode === "options") Options.update();
-  else if (G.mode === "starting" && UI.fadeDone()) {
-    G.mode = "play"; G.sandbox.x = 90; G.sandbox.face = 1; G.camX = 0;
-    UI.fadeTo(0, 0.5);   // MVP intro: fade from black for 2 s, then control
-  } else if (G.mode === "play") updateSandbox(dt);
+  UI.camX = G.camX;
+  switch (G.mode) {
+    case "title": UI.update(dt); Title.update(); break;
+    case "options": Options.update(); break;
+    case "pause": Pause.update(); break;
+    case "starting": UI.update(dt); if (UI.fadeDone()) beginPlay(); break;
+    case "play":
+      if (Input.was("escape")) { Input.consume(); Pause.open(); break; }
+      Clock.update(dt);
+      State.update(dt);
+      UI.update(dt);        // dialogue / choices run first and consume their keys...
+      updateSandbox(dt);    // ...so the world never sees them
+      break;
+  }
   Input.endFrame();
 }
 
@@ -126,10 +166,18 @@ function draw() {
   const ctx = UI.wctx;
   ctx.fillStyle = "#0E1126"; ctx.fillRect(0, 0, VW, VH);
   UI.begin();
-  if (G.mode === "title" || G.mode === "starting") { drawTitleBackground(ctx); UI.drawTitle(Title.items()); }
-  else if (G.mode === "options") { drawTitleBackground(ctx); UI.drawOptions(Options.rows()); }
-  else if (G.mode === "play") drawSandbox(ctx);
-  UI.drawFade();
+  const inGame = G.mode === "play" || G.mode === "pause" || (G.mode === "options" && G.optionsFrom === "pause");
+  if (inGame) {
+    drawSandbox(ctx);
+    UI.draw(G.camX);
+    UI.drawFade();
+    if (G.mode === "pause") UI.drawPause(G.pauseConfirm);
+    else if (G.mode === "options") UI.drawOptions(Options.rows());
+  } else {
+    drawTitleBackground(ctx);
+    if (G.mode === "options") UI.drawOptions(Options.rows()); else UI.drawTitle(Title.items());
+    UI.drawFade();
+  }
 }
 
 let last = 0;

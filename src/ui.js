@@ -1,18 +1,25 @@
 "use strict";
-// UI: canvas setup, integer scaling, text helpers, fades, full screens (title / options).
-// Dialogue, HUD, bubbles, cards and pause arrive in build step 2.
+// UI: canvas setup, integer scaling, text helpers, HUD, dialogue, choices, the gap, bubbles,
+// cards, fades and the full screens (title / options / pause). Everything is drawn on the #ui canvas
+// in world units (572 x 322) scaled by UI.S, so text stays crisp.
 
 const FONT = '"Pixelify Sans","Courier New",monospace';
 const COL = {
   ink: "#FBF1DE", cream: "#F3E0BF", blue: "#7DB8FF", paleBlue: "#CFE8FF", teal: "#A6C8CA", sand: "#E6C79B",
   night: "14,17,38", panel: "30,24,22", select: "38,88,196", border: "#CFA67A",
+  innerBg: "22,29,68", innerBorder: "#3F86FF", bubbleBg: "251,241,222", bubbleInk: "#3A2926",
 };
+const SPEAKER_COLOR = { lucia: "#FBF1DE", valeria: "#F0B7A4", mateo: "#A6C8CA", julian: "#B5C4A5", prof: "#E6C79B", curiosa: "#C9D6B8", taza: "#C9D6B8", note: "#F3E0BF" };
+const BAR_COLOR = { sensorial: "#E6C79B", cognitiva: "#A6C8CA", emocional: "#F0B7A4", comunicativa: "#B5C4A5", social: "#CFA67A" };
 
 const UI = {
   S: 1,                 // device pixels per world pixel (integer whenever the window is big enough)
-  fade: { a: 0, to: 0, speed: 1.6 },
-  menu: 0,              // selected row on the current screen
+  fade: { a: 0, to: 0, speed: 1.6, res: null },
+  menu: 0,              // selected row on the current full screen
   menuRects: [],        // hit boxes of the rows drawn this frame (world units), for the mouse
+  hud: false,
+  dlg: null, choice: null, gapB: null, cardB: null, bubbles: [],
+  audit: null,          // when an array, text() records boxes instead of drawing (contrast test)
 
   init() {
     this.stage = document.getElementById("stage");
@@ -40,10 +47,106 @@ const UI = {
     this.cv.width = Math.round(VW * this.S); this.cv.height = Math.round(VH * this.S);
   },
 
+  reset() {
+    this.dlg = this.choice = this.gapB = this.cardB = null; this.bubbles = [];
+    this.hud = false;
+  },
+  // True while something on screen is waiting for the player or playing; the world must not take input.
+  blocking() { return !!(this.dlg || this.choice || this.gapB || this.cardB); },
+
+  // ---------- script API (all return promises) ----------
+  cps(kind) {
+    if (Settings.fast) return TUNING.ui.fastCps;
+    return kind === "think" ? TUNING.ui.thinkCps : TUNING.ui.cps;
+  },
+  say(who, text) { return this.openDialogue(who, text, "say"); },
+  think(text) { return this.openDialogue("lucia", text, "think"); },
+  openDialogue(who, text, kind) {
+    return new Promise((res) => { this.dlg = { who, text, kind, chars: 0, done: false, t: 0, res }; });
+  },
+  // opts: array of labels; anchor: optional {x, y} world point the options appear above (decision points)
+  choose(opts, anchor = null) {
+    return new Promise((res) => { this.choice = { opts, i: 0, res, anchor }; });
+  },
+  // The gap: the inner line appears slowly in a blue-tinted bubble, then the outer line in a normal bubble.
+  // anchor = {x, y}: world point above Lucía's head.
+  gap(inner, outer, anchor) {
+    return new Promise((res) => {
+      this.gapB = { inner, outer, anchor, phase: "inner", chars: 0, outChars: 0, t: 0, res };
+    });
+  },
+  // NPC chatter: floating bubble above a world point, does not block.
+  bubble(x, y, text, life = TUNING.ui.bubbleSeconds) { this.bubbles.push({ x, y, text, life, t: 0 }); },
+  card(text) { return new Promise((res) => { this.cardB = { text, t: 0, res }; }); },
   fadeTo(a, speed = 1.6) { this.fade.to = a; this.fade.speed = speed; },
+  // Fade the screen to `to` (0 clear, 1 black) over `sec` seconds of game time.
+  fadeOut(sec = 0.6) { return this.fadeOver(1, sec); },
+  fadeIn(sec = 0.6) { return this.fadeOver(0, sec); },
+  fadeOver(to, sec) {
+    const f = this.fade; if (f.res) f.res();
+    f.to = to; f.speed = Math.max(Math.abs(to - f.a), 0.001) / Math.max(sec, 0.001);
+    return new Promise((res) => { f.res = res; });
+  },
   fadeDone() { return Math.abs(this.fade.a - this.fade.to) < 0.001; },
+
+  // ---------- update (only while the game runs; pause freezes all of this) ----------
   update(dt) {
     const f = this.fade; f.a += clamp(f.to - f.a, -f.speed * dt, f.speed * dt);
+    if (f.res && this.fadeDone()) { const r = f.res; f.res = null; r(); }
+    this.bubbles.forEach((b) => (b.t += dt)); this.bubbles = this.bubbles.filter((b) => b.t < b.life);
+    this.updateCard(dt);
+    // Whatever consumes a confirm here calls Input.consume(), so the same E never reaches the world
+    // (the E that closes the last line of a dialogue must not also trigger a hotspot).
+    if (this.cardB) return;
+    if (this.gapB) this.updateGap(dt);
+    else if (this.choice) this.updateChoice();
+    else if (this.dlg) this.updateDialogue(dt);
+  },
+  confirmPressed() { return Input.confirm() || Input.click != null; },
+  updateDialogue(dt) {
+    const d = this.dlg; d.t += dt;
+    if (!d.done) { d.chars += this.cps(d.kind) * dt; if (d.chars >= d.text.length) { d.chars = d.text.length; d.done = true; } }
+    if (!this.confirmPressed()) return;
+    Input.consume();
+    if (!d.done) { d.chars = d.text.length; d.done = true; return; }
+    this.dlg = null; Sound.sfx("blip"); d.res();
+  },
+  updateChoice() {
+    const c = this.choice, n = c.opts.length;
+    if (Input.was("arrowup", "w")) c.i = (c.i + n - 1) % n;
+    if (Input.was("arrowdown", "s")) c.i = (c.i + 1) % n;
+    if (Input.mouseMoved) { const k = this.choiceAt(Input.mouse); if (k >= 0) c.i = k; }
+    let pick = -1;
+    for (let k = 0; k < n; k++) if (Input.was(String(k + 1))) pick = k;
+    if (Input.click) { const k = this.choiceAt(Input.click); if (k >= 0) pick = k; }
+    else if (Input.confirm()) pick = c.i;
+    Input.consume();   // a choice on screen owns all input, including stray clicks
+    if (pick < 0) return;
+    this.choice = null; Sound.sfx("blip"); c.res(pick);
+  },
+  updateGap(dt) {
+    const g = this.gapB, cps = Settings.fast ? TUNING.ui.fastCps : TUNING.ui.gapInnerCps;
+    g.t += dt;
+    if (g.phase === "inner") {
+      g.chars += cps * dt;
+      if (g.chars >= g.inner.length) { g.chars = g.inner.length; g.phase = "pause"; g.t = 0; }
+    } else if (g.phase === "pause") {
+      if (g.t >= (Settings.fast ? 0.05 : TUNING.ui.gapPause)) { g.phase = "outer"; g.t = 0; }
+    } else if (g.phase === "outer") {
+      g.outChars = Math.min(g.outer.length, g.outChars + this.cps("say") * dt);
+      if (g.outChars >= g.outer.length) g.phase = "done";
+    }
+    if (!this.confirmPressed()) return;
+    Input.consume();
+    if (g.phase === "inner") { g.chars = g.inner.length; g.phase = "pause"; g.t = 0; }
+    else if (g.phase === "pause" || g.phase === "outer") { g.phase = "done"; g.outChars = g.outer.length; }
+    else { this.gapB = null; Sound.sfx("blip"); g.res(); }
+  },
+  updateCard(dt) {
+    const c = this.cardB; if (!c) return;
+    c.t += dt;
+    const T = TUNING.ui, total = T.cardFade * 2 + T.cardHold;
+    if (c.t >= total) { this.cardB = null; c.res(); }
   },
 
   // ---------- drawing helpers (UI canvas, world units) ----------
@@ -56,22 +159,39 @@ const UI = {
     u.arcTo(x, y + h, x, y, r); u.arcTo(x, y, x + w, y, r); u.closePath();
   },
   font(size, o = {}) { return `${o.italic ? "italic " : ""}${o.bold ? "600 " : "400 "}${size}px ${FONT}`; },
-  // When UI.audit is an array, text() records its box and colour instead of drawing (contrast test in tests/smoke.mjs).
-  audit: null,
   text(t, x, y, o = {}) {
     const u = this.u;
     if (this.audit) {
       const w = this.measure(t, o.size || 8, o), al = o.align || "left";
-      this.audit.push({ t, x: al === "center" ? x - w / 2 : al === "right" ? x - w : x, y, w, h: (o.size || 8) * 1.15, color: o.color || COL.ink, alpha: o.alpha ?? 1 });
+      this.audit.push({ t, x: al === "center" ? x - w / 2 : al === "right" ? x - w : x, y, w, h: (o.size || 8) * 1.15, color: o.color || COL.ink, alpha: (o.alpha ?? 1) * u.globalAlpha });
       return;
-    } u.font = this.font(o.size || 8, o); u.fillStyle = o.color || COL.ink; u.textAlign = o.align || "left";
-    u.globalAlpha = o.alpha ?? 1; u.fillText(t, x, y); u.globalAlpha = 1;
+    }
+    const ga = u.globalAlpha;
+    u.font = this.font(o.size || 8, o); u.fillStyle = o.color || COL.ink; u.textAlign = o.align || "left";
+    u.globalAlpha = ga * (o.alpha ?? 1); u.fillText(t, x, y); u.globalAlpha = ga;
   },
   measure(t, size, o = {}) { this.u.font = this.font(size, o); return this.u.measureText(t).width; },
+  wrap(t, maxW, size, o = {}) {
+    const words = t.split(" "), lines = []; let cur = "";
+    for (const w of words) {
+      const test = cur ? cur + " " + w : w;
+      if (this.measure(test, size, o) > maxW && cur) { lines.push(cur); cur = w; } else cur = test;
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  },
+  // Draws the first `shown` characters of a wrapped text, line by line (typewriter).
+  typeLines(lines, shown, x, y, lh, o) {
+    let used = 0;
+    lines.forEach((l, i) => {
+      const n = clamp(shown - used, 0, l.length);
+      if (n > 0) this.text(l.slice(0, n), x, y + i * lh, o);
+      used += l.length + 1;
+    });
+  },
   panel(x, y, w, h, alpha = 0.82, r = 4) { this.u.fillStyle = `rgba(${COL.night},${alpha})`; this.rr(x, y, w, h, r); this.u.fill(); },
   drawFade() { if (this.fade.a > 0.005) { this.u.fillStyle = `rgba(8,10,24,${this.fade.a})`; this.u.fillRect(0, 0, VW, VH); } },
 
-  // Rows the mouse can hover/click; returns the row index under the mouse or -1.
   rowAt(p) {
     for (let i = 0; i < this.menuRects.length; i++) { const r = this.menuRects[i]; if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return i; }
     return -1;
@@ -85,7 +205,168 @@ const UI = {
     this.menuRects[i] = { x, y, w, h };
   },
 
-  // ---------- screens ----------
+  // ---------- in-game layer ----------
+  draw(camX) {
+    if (this.hud) { this.drawHUD(); this.drawToasts(); }
+    this.drawBubbles(camX);
+    if (this.gapB) this.drawGap(camX);
+    if (this.choice) this.drawChoice(camX);
+    if (this.dlg) this.drawDialogue();
+    if (this.cardB) this.drawCard();
+  },
+
+  drawHUD() {
+    const u = this.u, x = 6, y = 6, w = 104, bw = 92, E = ES.ui;
+    this.panel(x, y, w, State.headphones ? 54 : 44, 0.8);
+    // Empatía: only goes up, pulses with no text (design rule 6)
+    this.text(E.empathy, x + 6, y + 3, { size: 7, color: COL.paleBlue });
+    this.meter(x + 6, y + 14, bw, 5, State.empathy / 100, COL.blue);
+    if (State.empPulse > 0) {
+      const a = State.empPulse / TUNING.ui.empathyPulse;
+      u.strokeStyle = `rgba(207,232,255,${0.9 * a})`; u.lineWidth = 1.2; this.rr(x + 4.5, y + 12.5, bw + 3, 8, 3); u.stroke();
+    }
+    this.text(E.lucia, x + 6, y + 24, { size: 7, color: COL.cream });
+    const g = State.g / 100, col = g < 0.5 ? mix("#8BA58A", "#E6C79B", g * 2) : mix("#E6C79B", "#C46A5E", (g - 0.5) * 2);
+    this.meter(x + 6, y + 35, bw, 5, g, col);
+    if (State.headphones) this.text("♪ " + E.headphones, x + 6, y + 44, { size: 7, color: COL.teal });
+  },
+  meter(x, y, w, h, frac, color) {
+    const u = this.u;
+    u.fillStyle = "rgba(251,241,222,.16)"; this.rr(x, y, w, h, 2); u.fill();
+    if (frac > 0.005) { u.fillStyle = color; this.rr(x, y, Math.max(h, w * clamp(frac, 0, 1)), h, 2); u.fill(); }
+  },
+  // Specific bars appear for a moment with icon, name, level and direction (never colour alone).
+  drawToasts() {
+    const u = this.u, dur = TUNING.ui.toastSeconds;
+    State.toasts.slice(-3).forEach((t, i) => {
+      const a = t.t < 0.2 ? t.t / 0.2 : t.t > dur - 0.4 ? Math.max(0, (dur - t.t) / 0.4) : 1;
+      const x = 116, y = 6 + i * 16, w = 138;
+      u.globalAlpha = a;
+      this.panel(x, y, w, 14, 0.85, 3);
+      this.icon(t.bar, x + 8, y + 7, BAR_COLOR[t.bar]);
+      this.text(ES.ui.bars[t.bar], x + 16, y + 3, { size: 7, color: COL.ink });
+      this.meter(x + 76, y + 5, 40, 4, State.bars[t.bar] / 100, BAR_COLOR[t.bar]);
+      this.text(t.dir > 0 ? "▲" : "▼", x + w - 8, y + 3, { size: 7, align: "center", color: COL.ink });
+      u.globalAlpha = 1;
+    });
+  },
+  // Small pixel icons, centred on (cx, cy), about 8 px.
+  icon(bar, cx, cy, color) {
+    const u = this.u; u.fillStyle = color; u.strokeStyle = color; u.lineWidth = 1;
+    if (bar === "sensorial") {          // sound waves
+      u.fillRect(cx - 3, cy - 1, 2, 2);
+      u.beginPath(); u.arc(cx - 2, cy, 3, -0.9, 0.9); u.stroke();
+      u.beginPath(); u.arc(cx - 2, cy, 5.5, -0.8, 0.8); u.stroke();
+    } else if (bar === "cognitiva") {   // list of instructions
+      for (let k = 0; k < 3; k++) { u.fillRect(cx - 4, cy - 3.5 + k * 3, 1.5, 1.5); u.fillRect(cx - 1.5, cy - 3.5 + k * 3, 5.5, 1.5); }
+    } else if (bar === "emocional") {   // heart
+      u.beginPath(); u.arc(cx - 1.8, cy - 1, 2, Math.PI, 0); u.arc(cx + 1.8, cy - 1, 2, Math.PI, 0);
+      u.lineTo(cx, cy + 3.5); u.closePath(); u.fill();
+    } else if (bar === "comunicativa") { // speech bubble
+      this.rr(cx - 4, cy - 3.5, 8, 5.5, 1.5); u.fill();
+      u.beginPath(); u.moveTo(cx - 2, cy + 1.5); u.lineTo(cx - 3, cy + 4); u.lineTo(cx, cy + 1.5); u.fill();
+    } else if (bar === "social") {      // two people
+      for (const dx of [-2.2, 2.2]) { u.beginPath(); u.arc(cx + dx, cy - 2, 1.6, 0, 6.29); u.fill(); u.fillRect(cx + dx - 2, cy + 0.5, 4, 3); }
+    }
+  },
+
+  drawBubbles(camX) {
+    for (const b of this.bubbles) {
+      const a = b.t < 0.15 ? b.t / 0.15 : b.t > b.life - 0.3 ? Math.max(0, (b.life - b.t) / 0.3) : 1;
+      this.u.globalAlpha = a;
+      this.speechBubble(b.x - camX, b.y, b.text, b.text.length, 110, false);
+      this.u.globalAlpha = 1;
+    }
+  },
+  // Bubble with its tail pointing at (sx, sy) in screen space; returns its top y.
+  speechBubble(sx, sy, text, shown, maxW, inner, bottomOverride) {
+    const u = this.u, size = 7.5, lh = 9, o = { italic: inner };
+    const lines = this.wrap(text, maxW, size, o);
+    const w = Math.max(...lines.map((l) => this.measure(l, size, o))) + 12, h = lines.length * lh + 7;
+    const bottom = bottomOverride ?? sy - 6;
+    const bx = clamp(sx - w / 2, 4, VW - w - 4), by = clamp(bottom - h, 4, VH - h - 4);
+    u.fillStyle = inner ? `rgba(${COL.innerBg},.95)` : `rgba(${COL.bubbleBg},.97)`;
+    this.rr(bx, by, w, h, 4); u.fill();
+    if (inner) { u.strokeStyle = COL.innerBorder; u.lineWidth = 0.8; u.stroke(); }
+    const tx = clamp(sx, bx + 7, bx + w - 7);
+    if (inner) { // thought dots instead of a pointed tail
+      u.fillStyle = `rgba(${COL.innerBg},.95)`;
+      u.beginPath(); u.arc(tx, by + h + 3, 2, 0, 6.29); u.fill(); u.beginPath(); u.arc(tx + 2, by + h + 7, 1.2, 0, 6.29); u.fill();
+    } else if (bottomOverride === undefined) {
+      u.beginPath(); u.moveTo(tx - 3, by + h); u.lineTo(tx, by + h + 4); u.lineTo(tx + 3, by + h); u.fill();
+    }
+    this.typeLines(lines, shown, bx + 6, by + 4, lh, { size, italic: inner, color: inner ? COL.paleBlue : COL.bubbleInk });
+    return by;
+  },
+  drawGap(camX) {
+    const g = this.gapB, sx = g.anchor.x - camX, sy = g.anchor.y;
+    // outer bubble sits right above Lucía; the inner one stacks above the space reserved for it
+    const outerLines = this.wrap(g.outer, 150, 7.5), outerH = outerLines.length * 9 + 7;
+    const outerTop = sy - 6 - outerH;
+    if (g.phase === "outer" || g.phase === "done") this.speechBubble(sx, sy, g.outer, Math.floor(g.outChars), 150, false);
+    this.speechBubble(sx, sy, g.inner, Math.floor(g.chars), 170, true, outerTop - 10);
+    if (g.phase === "done") { this.panel(VW - 24, VH - 19, 16, 14, 0.85, 3); this.advanceMark(VW - 19, VH - 16, false, true); }
+  },
+  // Blinks at 1.25 Hz (well under the 3 flashes/s limit); steady when it sits on its own tile or effects are reduced.
+  advanceMark(x, y, inner, steady = false) {
+    const on = steady || Settings.reduce || this.audit || Math.floor(performance.now() / 400) % 2 === 0;
+    if (on) this.text("▼", x, y, { size: 8, color: inner ? COL.blue : COL.border });
+  },
+
+  choiceRects() {
+    const c = this.choice, n = c.opts.length, h = 17, gap = 3;
+    const w = Math.max(200, ...c.opts.map((t, i) => this.measure(`${i + 1}  ${t}`, 8.5, { bold: true }) + 24));
+    let x = (VW - w) / 2, y0 = VH - 14 - n * (h + gap);
+    if (c.anchor) {
+      x = clamp(c.anchor.x - this.camX - w / 2, 6, VW - w - 6);
+      y0 = clamp(c.anchor.y - 10 - n * (h + gap), 52, VH - 14 - n * (h + gap));
+    }
+    return c.opts.map((_, i) => ({ x, y: y0 + i * (h + gap), w, h }));
+  },
+  choiceAt(p) {
+    const r = this.choiceRects();
+    for (let i = 0; i < r.length; i++) if (p.x >= r[i].x && p.x <= r[i].x + r[i].w && p.y >= r[i].y && p.y <= r[i].y + r[i].h) return i;
+    return -1;
+  },
+  drawChoice() {
+    const u = this.u, c = this.choice;
+    this.choiceRects().forEach((r, i) => {
+      const sel = i === c.i;
+      u.fillStyle = sel ? `rgba(${COL.select},.96)` : `rgba(${COL.panel},.92)`; this.rr(r.x, r.y, r.w, r.h, 3); u.fill();
+      u.strokeStyle = sel ? COL.paleBlue : COL.border; u.lineWidth = 0.8; u.stroke();
+      this.text(`${i + 1}  ${c.opts[i]}`, r.x + 8, r.y + 4, { size: 8.5, bold: sel });
+    });
+  },
+
+  drawDialogue() {
+    const d = this.dlg, u = this.u, think = d.kind === "think", x = 8, y = VH - 74, w = VW - 16, h = 66;
+    u.fillStyle = think ? `rgba(${COL.innerBg},.95)` : `rgba(${COL.panel},.93)`; this.rr(x, y, w, h, 4); u.fill();
+    u.strokeStyle = think ? COL.innerBorder : COL.border; u.lineWidth = 1; u.stroke();
+    const name = think ? ES.names.luciaInner : (ES.names[d.who] || d.who);
+    const nw = this.measure(name, 7.5, { bold: true }) + 14;
+    u.fillStyle = think ? "#232B5E" : "#4A3229"; this.rr(x + 8, y - 8, nw, 12, 3); u.fill();
+    this.text(name, x + 15, y - 6.5, { size: 7.5, bold: true, color: think ? COL.blue : (SPEAKER_COLOR[d.who] || COL.ink) });
+    let tx = x + 12;
+    const portrait = this.portraitFor(d);
+    if (portrait) { u.drawImage(portrait, x + 8, y + 6); tx = x + 8 + portrait.width + 10; }
+    const o = { size: 9, italic: think, color: think ? COL.paleBlue : COL.ink };
+    this.typeLines(this.wrap(d.text, x + w - tx - 14, 9, o), Math.floor(d.chars), tx, y + 11, 12, o);
+    if (d.done) this.advanceMark(x + w - 14, y + h - 13, think);
+  },
+  portraitFor(d) {
+    if (d.who !== "lucia") return null;
+    const key = d.kind === "think" ? "portrait_soft" : State.g > TUNING.ui.portraitTenseAbove ? "portrait_tense" : "portrait_neutral";
+    return Assets.img[key] || null;
+  },
+
+  drawCard() {
+    const c = this.cardB, T = TUNING.ui, u = this.u;
+    const a = c.t < T.cardFade ? c.t / T.cardFade : c.t > T.cardFade + T.cardHold ? Math.max(0, (T.cardFade * 2 + T.cardHold - c.t) / T.cardFade) : 1;
+    u.fillStyle = `rgba(${COL.night},${a})`; u.fillRect(0, 0, VW, VH);
+    if (c.text) { u.globalAlpha = a; this.text(c.text, VW / 2, VH / 2 - 11, { size: 22, align: "center", color: COL.ink }); u.globalAlpha = 1; }
+  },
+
+  // ---------- full screens ----------
   drawTitle(items) {
     const u = this.u, E = ES.ui;
     u.fillStyle = `rgba(${COL.night},.58)`; u.fillRect(0, 0, VW, VH);
@@ -109,4 +390,20 @@ const UI = {
     rows.forEach((r, i) => this.drawRow(i, 110, 86 + i * 26, 352, 20, r[0], r[1]));
     this.text(E.optionsHint, VW / 2, VH - 26, { size: 7, align: "center", color: COL.teal });
   },
+  drawPause(confirm) {
+    const u = this.u, E = ES.ui;
+    u.fillStyle = `rgba(${COL.night},.8)`; u.fillRect(0, 0, VW, VH);
+    if (confirm) {
+      this.text(E.confirmQuit, VW / 2, 110, { size: 10, align: "center" });
+      [E.quit, E.keep].forEach((t, i) => this.drawRow(i, VW / 2 - 90, 146 + i * 26, 180, 20, t));
+    } else {
+      this.text(E.pause, VW / 2, 60, { size: 24, align: "center", bold: true });
+      [E.resume, E.options, E.toMenu].forEach((t, i) => this.drawRow(i, VW / 2 - 90, 110 + i * 26, 180, 20, t));
+    }
+  },
 };
+
+function mix(a, b, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); const A = p(a), B = p(b);
+  return "#" + A.map((v, i) => Math.round(lerp(v, B[i], clamp(t, 0, 1))).toString(16).padStart(2, "0")).join("");
+}

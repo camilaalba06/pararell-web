@@ -21,6 +21,11 @@ window.ES = {
     silencioTip: "Aquieta una zona de ruido unos segundos.", armoniaTip: "Fija una zona ya silenciada para que no vuelva.",
     loading: "Cargando…", optionsHint: "← → cambiar  ·  ↑ ↓ elegir  ·  E aceptar  ·  Esc volver"
   },
+  names: {
+    lucia: "Lucía", luciaInner: "Lucía (interior)", valeria: "Valeria", mateo: "Mateo", julian: "Julián",
+    prof: "Profesor Ríos", curiosa: "Compañera", taza: "Compañera de mesa", note: "Nota",
+    student1: "Estudiante 1", student2: "Estudiante 2", student3: "Estudiante 3"
+  },
   cards: { morning: "Mañana", noon: "Mediodía", afternoon: "Tarde", inner: "" },
   room: {
     labels: { headphones: "Auriculares", desk: "Escritorio y afiche", piano: "Piano", window: "Ventana", phone: "Teléfono", door: "Puerta" },

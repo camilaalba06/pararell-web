@@ -114,8 +114,158 @@ const PAN_TIMES = [-31.4, -10.5, 0, 10.5, 31.4];
   check(x1 - x0 > 45 && x1 - x0 < 75, `D moves Lucía at ~60 px/s (moved ${Math.round(x1 - x0)} px)`);
   await page.screenshot({ path: path.join(OUT, "03_play.png") });
   await key(page, "Escape");
-  check(await mode(page) === "title", "Esc leaves the sandbox");
+  check(await mode(page) === "pause", "Esc in play opens the pause menu");
+  await key(page, "Escape");
+  check(await mode(page) === "play", "Esc in the pause menu resumes");
   check(errors.length === 0, `no console errors (${errors.join(" | ") || "none"})`);
+  await ctx.close();
+}
+
+// ---------- step 2: state, HUD, dialogue, choices, gap, bubbles, cards, fades, pause ----------
+{
+  const { page, ctx, errors } = await open();
+  const ev = (fn, arg) => page.evaluate(fn, arg);
+  const uiPoint = (r) => ev((r) => { const b = document.getElementById("ui").getBoundingClientRect(); return { x: b.left + r.x / 572 * b.width, y: b.top + r.y / 322 * b.height }; }, r);
+  // start a promise-returning UI call without waiting for it; G.__r records how it resolved
+  const start = (expr) => ev((expr) => { G.__r = undefined; Promise.resolve(eval(expr)).then((v) => { G.__r = v === undefined ? "done" : v; }); }, expr);
+  const resolved = () => ev(() => G.__r);
+
+  await key(page, "Enter");
+  await page.waitForFunction(() => G.mode === "play" && !G.busy, null, { timeout: 6000 });
+  check(await ev(() => UI.hud && State.empathy === 0 && State.g === 0), "play starts with HUD on and empty bars");
+
+  // --- State rules
+  const st = await ev(() => {
+    const r = {};
+    State.bump("sensorial", 8); r.s = State.bars.sensorial; r.g = State.g; r.toast = State.toasts.length;
+    State.bump("cognitiva", 2); r.toastSmall = State.toasts.length;
+    State.bump("sensorial", -6); r.raised = State.raised.sensorial; r.s2 = State.bars.sensorial;
+    State.headphones = true; State.bump("sensorial", 10); r.half = State.bars.sensorial; State.headphones = false;
+    State.bump("emocional", 14); State.bump("comunicativa", 6);
+    State.addEmpathy(-5); r.empNeg = State.empathy;
+    State.addEmpathy(5); r.emp = State.empathy; r.pulse = State.empPulse > 0;
+    return r;
+  });
+  check(st.s === 8 && Math.abs(st.g - 4.4) < 1e-9 && st.toast === 1, `bump raises the bar and g by 0.55 x amt, toast at |amt|>=4 (g=${st.g})`);
+  check(st.toastSmall === 1, "no toast for |amt| < 4");
+  check(st.raised === 8 && st.s2 === 2, "relief lowers the bar but not raised[]");
+  check(st.half === 7, `headphones halve positive sensorial increases (${st.half})`);
+  check(st.empNeg === 0 && st.emp === 5 && st.pulse, "empathy never goes down; rising pulses it");
+  await wait(page, 300);
+  await page.screenshot({ path: path.join(OUT, "04_hud_toasts.png") });
+  checkContrast(await auditContrast(page), "HUD and toasts");
+  await wait(page, 2000);
+  check(await ev(() => State.toasts.length) === 0, "specific bars disappear after ~2 s");
+
+  // --- Dialogue + E-key double-trigger guard
+  await start(`UI.say("valeria", ES.hall.waitLine)`);
+  await wait(page, 120);
+  const xBefore = await ev(() => G.sandbox.x);
+  await page.keyboard.down("d"); await wait(page, 400); await page.keyboard.up("d");
+  check(await ev(() => G.sandbox.x) === xBefore, "movement is frozen while a dialogue is open");
+  await key(page, "e");
+  check(await ev(() => UI.dlg && UI.dlg.done) && await ev(() => G.sandbox.interacts) === 0, "first E completes the typewriter, nothing reaches the world");
+  await page.screenshot({ path: path.join(OUT, "05_dialogue.png") });
+  checkContrast(await auditContrast(page), "dialogue box");
+  await key(page, "e");
+  check(await ev(() => UI.dlg) === null && await resolved() === "done", "second E closes the dialogue");
+  check(await ev(() => G.sandbox.interacts) === 0, "E-key guard: the E that closed the last line did not trigger an interaction");
+  await key(page, "e");
+  check(await ev(() => G.sandbox.interacts) === 1, "the next E press does reach the world");
+
+  // inner line with portrait_soft; click advances too
+  await start(`UI.think(ES.room.headphones)`);
+  await wait(page, 300);
+  check(await ev(() => UI.portraitFor(UI.dlg) === Assets.img.portrait_soft), "inner lines use portrait_soft");
+  await page.screenshot({ path: path.join(OUT, "06_think.png") });
+  checkContrast(await auditContrast(page), "inner-line box");
+  const mid = await uiPoint({ x: 286, y: 200 });
+  await page.mouse.click(mid.x, mid.y); await wait(page, 60); await page.mouse.click(mid.x, mid.y); await wait(page, 60);
+  check(await resolved() === "done" && await ev(() => G.sandbox.interacts) === 1, "mouse clicks complete and close a line, no interaction");
+  check(await ev(() => { State.g = 70; const t = UI.portraitFor({ who: "lucia", kind: "say" }) === Assets.img.portrait_tense; State.g = 0; return t; }), "portrait_tense when g > 65");
+
+  // --- Choices: number key, arrows + E, mouse; E choosing must not reach the world
+  await start(`UI.choose(ES.w1.aChoice)`);
+  await key(page, "2");
+  check(await resolved() === 1, "key 2 picks the second option");
+  await start(`UI.choose(ES.w1.bChoice, luciaHead())`);
+  await wait(page, 100);
+  await page.screenshot({ path: path.join(OUT, "07_choice_anchored.png") });
+  checkContrast(await auditContrast(page), "choice options");
+  await key(page, "ArrowDown"); await key(page, "ArrowDown"); await key(page, "e");
+  check(await resolved() === 2, "arrows + E pick the third option");
+  check(await ev(() => G.sandbox.interacts) === 1, "the E that picked an option did not reach the world");
+  await start(`UI.choose(ES.hall.blockChoice)`);
+  await wait(page, 60);
+  const cr = await ev(() => UI.choiceRects()[1]);
+  const cp = await uiPoint({ x: cr.x + cr.w / 2, y: cr.y + cr.h / 2 });
+  await page.mouse.click(cp.x, cp.y); await wait(page, 60);
+  check(await resolved() === 1, "mouse click picks an option");
+
+  // --- The gap: inner slowly, then outer, then E closes
+  await start(`UI.gap(ES.w1.nodInner, ES.w1.nodOuter, luciaHead())`);
+  await wait(page, 800);
+  const g1 = await ev(() => ({ phase: UI.gapB.phase, out: UI.gapB.outChars }));
+  check(g1.phase === "inner" && g1.out === 0, "gap: inner line is still typing slowly, outer not shown yet");
+  await page.screenshot({ path: path.join(OUT, "08_gap_inner.png") });
+  await page.waitForFunction(() => UI.gapB && UI.gapB.phase === "done", null, { timeout: 8000 });
+  await page.screenshot({ path: path.join(OUT, "09_gap_done.png") });
+  checkContrast(await auditContrast(page), "gap bubbles");
+  await key(page, "e");
+  check(await resolved() === "done" && await ev(() => G.sandbox.interacts) === 1, "gap closes on E without reaching the world");
+
+  // --- Bubbles, cards, fades
+  await ev(() => { UI.bubble(300, 150, ES.hall.chatter[0]); });
+  await wait(page, 200);
+  await page.screenshot({ path: path.join(OUT, "10_bubble.png") });
+  checkContrast(await auditContrast(page), "chatter bubble");
+  await page.waitForFunction(() => UI.bubbles.length === 0, null, { timeout: 4000 });
+  check(true, "chatter bubble expires by itself");
+  await start(`UI.card(ES.cards.morning)`);
+  await wait(page, 1200);
+  check(await ev(() => UI.blocking()), "a card blocks the world while it shows");
+  await page.screenshot({ path: path.join(OUT, "11_card.png") });
+  checkContrast(await auditContrast(page), "time-of-day card");
+  await page.waitForFunction(() => G.__r === "done", null, { timeout: 5000 });
+  check(true, "card resolves after fade in, hold, fade out");
+  await start(`UI.fadeOut(0.3)`);
+  await page.waitForFunction(() => G.__r === "done", null, { timeout: 2000 });
+  check(await ev(() => UI.fade.a) === 1, "fadeOut resolves at black");
+  await start(`UI.fadeIn(0.3)`);
+  await page.waitForFunction(() => G.__r === "done", null, { timeout: 2000 });
+  check(await ev(() => UI.fade.a) === 0, "fadeIn resolves clear");
+
+  // --- Pause freezes game time and dialogue; E on "Continuar" must not advance the line
+  await start(`UI.say("mateo", ES.w1.bLine)`);
+  await wait(page, 100);
+  await key(page, "Escape");
+  const p0 = await ev(() => ({ t: Clock.t, chars: UI.dlg.chars }));
+  await wait(page, 400);
+  const p1 = await ev(() => ({ t: Clock.t, chars: UI.dlg.chars, mode: G.mode }));
+  check(p1.mode === "pause" && p1.t === p0.t && p1.chars === p0.chars, "pause freezes the clock and the typewriter");
+  await page.screenshot({ path: path.join(OUT, "12_pause.png") });
+  checkContrast(await auditContrast(page), "pause menu");
+  await key(page, "e");
+  check(await mode(page) === "play" && await ev(() => !UI.dlg.done), "E on Continuar resumes without advancing the line");
+  await key(page, "e"); await key(page, "e");
+  check(await resolved() === "done", "dialogue continues normally after the pause");
+
+  // Pause -> Opciones -> Esc back to pause -> Salir al menú -> confirm defaults to Seguir jugando
+  await key(page, "Escape"); await key(page, "ArrowDown"); await key(page, "Enter");
+  check(await mode(page) === "options" && await ev(() => G.optionsFrom) === "pause", "Opciones opens from pause");
+  await page.screenshot({ path: path.join(OUT, "13_options_from_pause.png") });
+  await key(page, "Escape");
+  check(await mode(page) === "pause", "Esc in Options returns to pause");
+  await key(page, "ArrowDown"); await key(page, "Enter");
+  check(await ev(() => G.pauseConfirm && UI.menu === 1), "Salir al menú asks for confirmation, Seguir jugando selected");
+  await page.screenshot({ path: path.join(OUT, "14_confirm_quit.png") });
+  checkContrast(await auditContrast(page), "quit confirmation");
+  await key(page, "Enter");
+  check(await mode(page) === "pause" && await ev(() => !G.pauseConfirm), "Seguir jugando goes back to the pause menu");
+  await key(page, "Enter"); await key(page, "ArrowUp"); await key(page, "Enter");
+  check(await mode(page) === "title" && await ev(() => State.empathy === 0 && State.g === 0 && !UI.hud), "Salir quits to the title and resets the day");
+
+  check(errors.length === 0, `no console errors in step 2 (${errors.join(" | ") || "none"})`);
   await ctx.close();
 }
 

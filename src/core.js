@@ -78,3 +78,16 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => { Input.down.delete(normKey(e)); });
 addEventListener("blur", () => Input.down.clear());
+
+// ---------- game clock ----------
+// Advances only while the game is running (not paused), so scripted waits freeze with the pause menu.
+const Clock = {
+  t: 0, timers: [],
+  wait(sec) { return new Promise((res) => this.timers.push({ at: this.t + sec, res })); },
+  update(dt) {
+    this.t += dt;
+    const due = this.timers.filter((w) => w.at <= this.t);
+    if (due.length) { this.timers = this.timers.filter((w) => w.at > this.t); due.forEach((w) => w.res()); }
+  },
+  reset() { this.t = 0; this.timers = []; },
+};
