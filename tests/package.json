@@ -1,0 +1,9 @@
+{
+  "name": "pararell-tests",
+  "private": true,
+  "description": "Dev-only browser tests. The game itself has no npm dependencies.",
+  "type": "module",
+  "devDependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}
